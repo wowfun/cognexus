@@ -1,0 +1,10 @@
+---
+description: Vault-scoped bridge from WSL and Windows to the Obsidian.com console redirector with safe open-only URI fallback.
+categories:
+  - "[[Core Concept]]"
+---
+On Windows, official Obsidian command-line output requires spawning the console-subsystem redirector `Obsidian.com` directly via `Command::new` (`CreateProcess` without `cmd.exe /c` shell expansion) rather than the GUI binary `Obsidian.exe`, discovering `Obsidian.com` from standard install directories as well as `PATH` (or `CNX_OBSIDIAN_BIN`). When a CogNexus vault is bound, Obsidian CLI Bridge translates WSL paths, strips `\r\n` carriage returns, sets the working directory to `vault_root`, places `vault=<vault_name>` as the first CLI argument, and passes `open path=<vault_rel_path>` so two vaults or folders with identically named files never cross-open. For global Obsidian CLI commands (`vaults`, `version`, `help`), explicit `vault=<name>` arguments inside `cnx ob`, or invocations outside any configured vault, `cnx ob` passes through directly to `Obsidian.com` without requiring local CogNexus configuration.
+
+When the Obsidian registry is readable, note opening checks the canonical vault root and uses the registered ID for ambiguous names. An unregistered folder or a CLI response of `Vault not found.` yields `obsidian_vault_not_registered` even when the process exits successfully. Float keeps the window open and offers the Obsidian vault manager. The `--dry-run-uri` option still computes a URI without launching Obsidian.
+
+Execution outcomes classify into six deterministic states (`NotInstalled`, `CliDisabled`, `Starting`, `Succeeded`, `ExecFailed`, `TimeoutOutcomeUnknown`). `obsidian://open?path=...` URI fallback applies strictly to idempotent `open` navigation, verifies OS launcher success before reporting completion, and never replays side-effecting commands after a timeout. Vault discovery also reads Obsidian's `obsidian.json` registry as a lowest-priority fallback and name-resolution index (`--vault <name>` / `vault=<name>`).

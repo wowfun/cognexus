@@ -1,0 +1,20 @@
+{
+  "name": "cnx-float",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "description": "CogNexus Tauri v2 floating quick switcher, fuzzy note lookup, daily quick capture, and shortcut settings UI.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "pnpm run typecheck && vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.3.0",
+    "esbuild": "0.28.2",
+    "happy-dom": "21.0.4",
+    "typescript": "7.0.2",
+    "vitest": "5.1.0"
+  }
+}

@@ -1,0 +1,16 @@
+title: CogNexus
+description: Local-first knowledge infrastructure for cognition, concepts, and terminology
+lang: en
+url: ""
+baseurl: ""
+
+website:
+  source: docs
+  theme: kb
+  home:
+    graph: false
+  repository: wowfun/cognexus
+  edit_branch: main
+  content:
+    publish_by_default:
+      - "."

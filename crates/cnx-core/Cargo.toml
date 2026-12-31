@@ -1,0 +1,31 @@
+[package]
+name = "cnx-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+test-hooks = []
+html-renderer = []
+
+[dependencies]
+aho-corasick.workspace = true
+blake3.workspace = true
+fs4.workspace = true
+globset.workspace = true
+pulldown-cmark.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+unicode-normalization.workspace = true
+unicode-segmentation.workspace = true
+yaml-rust2.workspace = true
+
+# Exercise the optional renderer and fault-injection paths in integration tests
+# without compiling either into the CLI or desktop apps.
+[dev-dependencies]
+cnx-core = { path = ".", features = ["test-hooks", "html-renderer"] }
+tempfile.workspace = true

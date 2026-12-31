@@ -1,0 +1,7 @@
+# Self-hosted CogNexus vault profile (strictly validated; unknown keys are rejected).
+# Precedence: `--vault` / `CNX_VAULT` > nearest `.agents/config/cognexus/config.toml` > `cnx active` > Obsidian `obsidian.json`.
+schema_version = 1
+visibility = "public"
+index_roots = ["docs"]
+write_roots = ["docs"]
+corpus_only_globs = ["docs/Synthetic Clippings.md"]

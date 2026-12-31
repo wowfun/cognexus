@@ -1,0 +1,36 @@
+/.agents/skills/
+/.claude/skills/
+/.vscode/
+/.vs/
+*.user
+
+# workspace
+/.local/
+/.references/
+
+# rust
+/target/
+/apps/cnx-float/src-tauri/target/
+/apps/cnx-float/src-tauri/gen/
+
+# dotnet / msix
+/extensions/cnx-cmdpal/**/bin/
+/extensions/cnx-cmdpal/**/obj/
+/extensions/cnx-cmdpal/**/AppPackages/
+/extensions/cnx-cmdpal/**/BundleArtifacts/
+*.msix
+*.pfx
+
+# web / js
+/apps/cnx-float/node_modules/
+/apps/cnx-float/dist/
+/.jekyll-obsidian-cache/
+
+# obsidian ephemeral window & plugin state (preserve repo app.json)
+/.obsidian/*
+!/.obsidian/app.json
+!/.obsidian/daily-notes.json
+
+# files
+.DS_Store
+.env

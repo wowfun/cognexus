@@ -1,0 +1,21 @@
+{
+  "newFileLocation": "folder",
+  "newFileFolderPath": "docs",
+  "newLinkFormat": "shortest",
+  "useMarkdownLinks": false,
+  "userIgnoreFilters": [
+    "crates/",
+    "apps/",
+    "extensions/",
+    "fixtures/",
+    "target/",
+    "node_modules/",
+    ".references/",
+    ".local/",
+    ".github/",
+    ".agents/",
+    "Cargo.toml",
+    "Cargo.lock",
+    "README.md"
+  ]
+}

@@ -1,0 +1,396 @@
+{
+  "schema_version": 1,
+  "description": "Cross-engine OFM scanning, Unicode byte-offset mapping, link resolution, mention extraction, and autolink proposal conformance vectors for Rust (cnx-core) and Ruby (jekyll-obsidian).",
+  "cases": [
+    {
+      "id": "multibyte_emoji_cjk_offset",
+      "index_roots": ["docs"],
+      "corpus_only_globs": [],
+      "files": {
+        "docs/Alpha.md": "---\ndescription: Alpha concept.\n---\nAlpha body.\n",
+        "docs/Auto Link.md": "---\naliases:\n  - 自动补链\ndescription: Auto link mechanism.\n---\nAuto link body.\n",
+        "docs/Note.md": "😀汉[[Alpha]] 后文提及自动补链。\n"
+      },
+      "target_file": "docs/Note.md",
+      "expected_wikilinks": [
+        {
+          "raw_target": "Alpha",
+          "utf8_start": 7,
+          "utf8_end": 16,
+          "expected_slice": "[[Alpha]]",
+          "resolution_kind": "resolved",
+          "resolved_id": "docs/Alpha.md"
+        }
+      ],
+      "rust_expected": {
+        "mentions": [
+          { "target_id": "docs/Alpha.md", "origin": "explicit_body", "expected_slice": "[[Alpha]]" },
+          { "target_id": "docs/Auto Link.md", "origin": "implicit_mention", "expected_slice": "自动补链" }
+        ],
+        "proposals": [
+          {
+            "target_id": "docs/Auto Link.md",
+            "utf8_start": 29,
+            "utf8_end": 41,
+            "expected_slice": "自动补链",
+            "replacement": "[[Auto Link|自动补链]]"
+          }
+        ]
+      },
+      "ruby_public_expected": {
+        "proposals": [
+          {
+            "target_id": "docs/Auto Link.md",
+            "expected_slice": "自动补链",
+            "replacement": "[[Auto Link|自动补链]]"
+          }
+        ]
+      },
+      "allowed_divergence": null
+    },
+    {
+      "id": "unicode_nfc_nfd_sharp_s_turkish_i_crlf",
+      "index_roots": ["docs"],
+      "corpus_only_globs": [],
+      "files": {
+        "docs/Café.md": "Coffeehouse concept.\n",
+        "docs/Straßenbahn.md": "Tramway concept.\n",
+        "docs/İstanbul.md": "City concept.\n",
+        "docs/Phở.md": "Combining horn+hook concept (o + U+031B + U+0309).\n",
+        "docs/Note.md": "Line1\r\nDecomposed Cafe\u0301 meets STRASSENBAHN in İSTANBUL with Pho\u0309\u031b.\r\n"
+      },
+      "target_file": "docs/Note.md",
+      "expected_wikilinks": [],
+      "rust_expected": {
+        "mentions": [
+          { "target_id": "docs/Café.md", "origin": "implicit_mention", "expected_slice": "Cafe\u0301" },
+          { "target_id": "docs/Straßenbahn.md", "origin": "implicit_mention", "expected_slice": "STRASSENBAHN" },
+          { "target_id": "docs/İstanbul.md", "origin": "implicit_mention", "expected_slice": "İSTANBUL" },
+          { "target_id": "docs/Phở.md", "origin": "implicit_mention", "expected_slice": "Pho\u0309\u031b" }
+        ],
+        "proposals": [
+          {
+            "target_id": "docs/Café.md",
+            "expected_slice": "Cafe\u0301",
+            "replacement": "[[Café|Cafe\u0301]]"
+          },
+          {
+            "target_id": "docs/Straßenbahn.md",
+            "expected_slice": "STRASSENBAHN",
+            "replacement": "[[Straßenbahn|STRASSENBAHN]]"
+          },
+          {
+            "target_id": "docs/İstanbul.md",
+            "expected_slice": "İSTANBUL",
+            "replacement": "[[İstanbul|İSTANBUL]]"
+          },
+          {
+            "target_id": "docs/Phở.md",
+            "expected_slice": "Pho\u0309\u031b",
+            "replacement": "[[Phở|Pho\u0309\u031b]]"
+          }
+        ]
+      },
+      "ruby_public_expected": {
+        "proposals": [
+          { "target_id": "docs/Café.md", "expected_slice": "Cafe\u0301", "replacement": "[[Café|Cafe\u0301]]" },
+          { "target_id": "docs/Straßenbahn.md", "expected_slice": "STRASSENBAHN", "replacement": "[[Straßenbahn|STRASSENBAHN]]" },
+          { "target_id": "docs/İstanbul.md", "expected_slice": "İSTANBUL", "replacement": "[[İstanbul|İSTANBUL]]" },
+          { "target_id": "docs/Phở.md", "expected_slice": "Pho\u0309\u031b", "replacement": "[[Phở|Pho\u0309\u031b]]" }
+        ]
+      },
+      "allowed_divergence": null
+    },
+    {
+      "id": "cjk_longest_match_and_ascii_word_boundary",
+      "index_roots": ["docs"],
+      "corpus_only_globs": [],
+      "files": {
+        "docs/导向图.md": "Short concept.\n",
+        "docs/力导向图谱.md": "Long concept.\n",
+        "docs/AI.md": "Artificial intelligence.\n",
+        "docs/Note.md": "MAIN 模块采用力导向图谱渲染 AI 网络，后文再次出现 AI 时不重复补链。\n"
+      },
+      "target_file": "docs/Note.md",
+      "expected_wikilinks": [],
+      "rust_expected": {
+        "mentions": [
+          { "target_id": "docs/力导向图谱.md", "origin": "implicit_mention", "expected_slice": "力导向图谱" },
+          { "target_id": "docs/AI.md", "origin": "implicit_mention", "expected_slice": "AI" },
+          { "target_id": "docs/AI.md", "origin": "implicit_mention", "expected_slice": "AI" }
+        ],
+        "proposals": [
+          {
+            "target_id": "docs/力导向图谱.md",
+            "expected_slice": "力导向图谱",
+            "replacement": "[[力导向图谱]]"
+          },
+          {
+            "target_id": "docs/AI.md",
+            "expected_slice": "AI",
+            "replacement": "[[AI]]"
+          }
+        ]
+      },
+      "ruby_public_expected": {
+        "proposals": [
+          { "target_id": "docs/力导向图谱.md", "expected_slice": "力导向图谱", "replacement": "[[力导向图谱]]" },
+          { "target_id": "docs/AI.md", "expected_slice": "AI", "replacement": "[[AI]]" }
+        ]
+      },
+      "allowed_divergence": null
+    },
+    {
+      "id": "three_clippings_existing_link_idempotency",
+      "index_roots": ["docs"],
+      "corpus_only_globs": ["docs/Inbox.md"],
+      "files": {
+        "docs/AI.md": "Artificial intelligence.\n",
+        "docs/Inbox.md": "- 10:00 第一条剪藏已经链接了 [[AI]]。\n- 11:00 第二条剪藏再次提到 AI 的推理边界。\n- 12:00 第三条剪藏讨论 AI 与 Inbox 检索。\n"
+      },
+      "target_file": "docs/Inbox.md",
+      "expected_wikilinks": [
+        {
+          "raw_target": "AI",
+          "expected_slice": "[[AI]]",
+          "resolution_kind": "resolved",
+          "resolved_id": "docs/AI.md"
+        }
+      ],
+      "rust_expected": {
+        "mentions": [
+          { "target_id": "docs/AI.md", "origin": "explicit_body", "expected_slice": "[[AI]]" },
+          { "target_id": "docs/AI.md", "origin": "implicit_mention", "expected_slice": "AI" },
+          { "target_id": "docs/AI.md", "origin": "implicit_mention", "expected_slice": "AI" }
+        ],
+        "proposals": []
+      },
+      "ruby_public_expected": {
+        "proposals": []
+      },
+      "allowed_divergence": null
+    },
+    {
+      "id": "shadow_basename_at_vault_root_disambiguation",
+      "index_roots": ["docs"],
+      "corpus_only_globs": [],
+      "files": {
+        "Term.md": "Shadow file at vault root outside index_roots.\n",
+        "docs/Term.md": "Indexed concept inside docs.\n",
+        "docs/Caller.md": "Referring to Term in prose and [[Term]] as bare link.\n"
+      },
+      "target_file": "docs/Caller.md",
+      "expected_wikilinks": [
+        {
+          "raw_target": "Term",
+          "expected_slice": "[[Term]]",
+          "resolution_kind": "ambiguous",
+          "resolved_id": null
+        }
+      ],
+      "rust_expected": {
+        "mentions": [
+          { "target_id": "docs/Term.md", "origin": "implicit_mention", "expected_slice": "Term" }
+        ],
+        "proposals": [
+          {
+            "target_id": "docs/Term.md",
+            "expected_slice": "Term",
+            "replacement": "[[docs/Term|Term]]"
+          }
+        ]
+      },
+      "ruby_public_expected": {
+        "explicit_link_targets": {
+          "Term": "docs/Term.md"
+        },
+        "proposals": []
+      },
+      "allowed_divergence": "public_scope_only"
+    },
+    {
+      "id": "explicit_path_no_basename_hijack_and_private_alias",
+      "index_roots": ["docs"],
+      "corpus_only_globs": [],
+      "files": {
+        "docs/a/Node.md": "---\npublish: false\naliases:\n  - SecretNode\n---\nPrivate node.\n",
+        "docs/b/Node.md": "---\npublish: true\n---\nPublic node.\n",
+        "docs/Caller.md": "---\npublish: true\n---\nExplicit path [[docs/a/Node]] and mention of SecretNode plus bare [[SecretNode]].\n"
+      },
+      "target_file": "docs/Caller.md",
+      "expected_wikilinks": [
+        {
+          "raw_target": "docs/a/Node",
+          "expected_slice": "[[docs/a/Node]]",
+          "resolution_kind": "resolved",
+          "resolved_id": "docs/a/Node.md"
+        },
+        {
+          "raw_target": "SecretNode",
+          "expected_slice": "[[SecretNode]]",
+          "resolution_kind": "missing",
+          "resolved_id": null
+        }
+      ],
+      "rust_expected": {
+        "mentions": [
+          { "target_id": "docs/a/Node.md", "origin": "explicit_body", "expected_slice": "[[docs/a/Node]]" },
+          { "target_id": "docs/a/Node.md", "origin": "implicit_mention", "expected_slice": "SecretNode" }
+        ],
+        "proposals": []
+      },
+      "ruby_public_expected": {
+        "explicit_link_targets": {
+          "docs/a/Node": null
+        },
+        "proposals": []
+      },
+      "allowed_divergence": "public_scope_only"
+    },
+    {
+      "id": "unclosed_code_fence_protection",
+      "index_roots": ["docs"],
+      "corpus_only_globs": [],
+      "files": {
+        "docs/AI.md": "Artificial intelligence.\n",
+        "docs/Note.md": "正文外围先无匹配。\n\n```rust\n// 未闭合代码块中的 AI 绝不可被匹配或补链\nlet x = \"AI\";\n"
+      },
+      "target_file": "docs/Note.md",
+      "expected_wikilinks": [],
+      "rust_expected": {
+        "mentions": [],
+        "proposals": []
+      },
+      "ruby_public_expected": {
+        "proposals": []
+      },
+      "allowed_divergence": null
+    },
+    {
+      "id": "multibyte_cjk_trailing_ascii_link_and_query",
+      "index_roots": ["docs"],
+      "corpus_only_globs": [],
+      "files": {
+        "docs/概念A.md": "Concept ending with one ASCII letter.\n",
+        "docs/中x.md": "Four-byte CJK+ASCII stem.\n",
+        "docs/Note.md": "提到 [[概念A]] 与 中x 的边界。\n"
+      },
+      "target_file": "docs/Note.md",
+      "expected_wikilinks": [
+        {
+          "raw_target": "概念A",
+          "utf8_start": 7,
+          "utf8_end": 18,
+          "expected_slice": "[[概念A]]",
+          "resolution_kind": "resolved",
+          "resolved_id": "docs/概念A.md"
+        }
+      ],
+      "rust_expected": {
+        "mentions": [
+          { "target_id": "docs/概念A.md", "origin": "explicit_body", "expected_slice": "[[概念A]]" },
+          { "target_id": "docs/中x.md", "origin": "implicit_mention", "expected_slice": "中x" }
+        ],
+        "proposals": [
+          {
+            "target_id": "docs/中x.md",
+            "utf8_start": 23,
+            "utf8_end": 27,
+            "expected_slice": "中x",
+            "replacement": "[[中x]]"
+          }
+        ]
+      },
+      "ruby_public_expected": {
+        "proposals": [
+          {
+            "target_id": "docs/中x.md",
+            "expected_slice": "中x",
+            "replacement": "[[中x]]"
+          }
+        ]
+      },
+      "allowed_divergence": null
+    },
+    {
+      "id": "unicode_word_boundaries_unspaced_scripts_and_lexicon_filters",
+      "index_roots": ["docs"],
+      "corpus_only_globs": [],
+      "files": {
+        "docs/Kyiv.md": "Capital concept.\n",
+        "docs/кот.md": "Cyrillic concept.\n",
+        "docs/лог.md": "Short Cyrillic concept.\n",
+        "docs/知識.md": "CJK concept.\n",
+        "docs/the.md": "Stopword stem skipped from autolink lexicon.\n",
+        "docs/42.md": "Pure numeric stem skipped from autolink lexicon.\n",
+        "docs/ß.md": "Single-character surface skipped even though folded is two characters.\n",
+        "docs/Clipped.md": "---\ncorpus_only: true\n---\nFrontmatter corpus-only note excluded from lexicon.\n",
+        "docs/Note.md": "In Kyiv٢ and Kyiv๙ and котик, the 42 ß Clipped terms stay plain, while Kyiv, КОТ, and 知識体系はリンクされる.\n"
+      },
+      "target_file": "docs/Note.md",
+      "expected_wikilinks": [],
+      "rust_expected": {
+        "mentions": [
+          { "target_id": "docs/Kyiv.md", "origin": "implicit_mention", "expected_slice": "Kyiv" },
+          { "target_id": "docs/кот.md", "origin": "implicit_mention", "expected_slice": "КОТ" },
+          { "target_id": "docs/知識.md", "origin": "implicit_mention", "expected_slice": "知識" }
+        ],
+        "proposals": [
+          {
+            "target_id": "docs/Kyiv.md",
+            "expected_slice": "Kyiv",
+            "replacement": "[[Kyiv]]"
+          },
+          {
+            "target_id": "docs/кот.md",
+            "expected_slice": "КОТ",
+            "replacement": "[[кот|КОТ]]"
+          },
+          {
+            "target_id": "docs/知識.md",
+            "expected_slice": "知識",
+            "replacement": "[[知識]]"
+          }
+        ]
+      },
+      "ruby_public_expected": {
+        "proposals": [
+          { "target_id": "docs/Kyiv.md", "expected_slice": "Kyiv", "replacement": "[[Kyiv]]" },
+          { "target_id": "docs/кот.md", "expected_slice": "КОТ", "replacement": "[[кот|КОТ]]" },
+          { "target_id": "docs/知識.md", "expected_slice": "知識", "replacement": "[[知識]]" }
+        ]
+      },
+      "allowed_divergence": null
+    },
+    {
+      "id": "root_source_workspace_corpus_only_glob_and_plain_categories",
+      "index_roots": ["."],
+      "corpus_only_globs": ["Notes/**"],
+      "files": {
+        "Core Concept.md": "Foundational concept.\n",
+        "Notes/Clipping.md": "Corpus clipping at root source.\n",
+        "Caller.md": "---\ncategories:\n  - Core Concept\n  - C++\n---\nProse mentions Clipping and Core Concept.\n"
+      },
+      "target_file": "Caller.md",
+      "expected_wikilinks": [],
+      "rust_expected": {
+        "mentions": [
+          { "target_id": "Core Concept.md", "origin": "implicit_mention", "expected_slice": "Core Concept" }
+        ],
+        "proposals": [
+          {
+            "target_id": "Core Concept.md",
+            "expected_slice": "Core Concept",
+            "replacement": "[[Core Concept]]"
+          }
+        ]
+      },
+      "ruby_public_expected": {
+        "proposals": [
+          { "target_id": "Core Concept.md", "expected_slice": "Core Concept", "replacement": "[[Core Concept]]" }
+        ]
+      },
+      "allowed_divergence": null
+    }
+  ]
+}

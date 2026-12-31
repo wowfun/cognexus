@@ -1,0 +1,175 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  msrv:
+    name: Rust 1.88 (minimum supported version)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: rustup toolchain install 1.88.0 --profile minimal
+      - run: cargo +1.88.0 check --workspace --all-targets --locked
+
+  rust:
+    name: Rust Core & CLI (${{ matrix.os }})
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Check formatting
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo fmt --all -- --check
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Check CLI without test-only features
+        run: cargo clippy -p cnx-cli --locked -- -D warnings
+      - name: Run tests
+        run: cargo test --workspace --locked
+      - name: Run 1,000-note release benchmark smoke gate
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          cargo build --release --locked -p cnx-cli
+          cargo run --release --locked -p cnx-core --example bench_1000
+      - name: Verify self-hosted docs/ vault health and zero unresolved links
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          ./target/release/cnx doctor --json
+          UNR_COUNT=$(./target/release/cnx unresolved --json | python3 -c "import json,sys; print(json.load(sys.stdin)['data']['total_distinct'])")
+          test "$UNR_COUNT" = "0"
+      - name: Verify transitive cnx-core dependency parity across root and Tauri Cargo.lock
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          python3 - <<'PY'
+          import tomllib, pathlib
+          root_lock = tomllib.loads(pathlib.Path("Cargo.lock").read_text())
+          tauri_lock = tomllib.loads(pathlib.Path("apps/cnx-float/src-tauri/Cargo.lock").read_text())
+          def transitive_core_deps(lock):
+              by_name = {}
+              by_name_ver = {}
+              for pkg in lock["package"]:
+                  by_name.setdefault(pkg["name"], []).append(pkg)
+                  by_name_ver[(pkg["name"], pkg["version"])] = pkg
+              core = by_name["cnx-core"][0]
+              visited = {}
+              stack = []
+              for raw in core.get("dependencies", []):
+                  parts = raw.split()
+                  name = parts[0]
+                  if name in ("cnx-core", "tempfile"):
+                      continue
+                  stack.append((name, parts[1] if len(parts) > 1 else None))
+              while stack:
+                  name, ver = stack.pop()
+                  pkg = by_name_ver[(name, ver)] if ver else by_name[name][0]
+                  key = (pkg["name"], pkg["version"])
+                  if key in visited:
+                      continue
+                  visited[key] = True
+                  for raw in pkg.get("dependencies", []):
+                      parts = raw.split()
+                      dep_name = parts[0]
+                      dep_ver = parts[1] if len(parts) > 1 else None
+                      stack.append((dep_name, dep_ver))
+              return sorted(visited.keys())
+          r_deps, t_deps = transitive_core_deps(root_lock), transitive_core_deps(tauri_lock)
+          assert r_deps == t_deps, f"cnx-core transitive lockfile drift:\n  root-only={set(r_deps)-set(t_deps)}\n  tauri-only={set(t_deps)-set(r_deps)}"
+          PY
+
+  float-frontend:
+    name: Float Quick Switcher Frontend
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          package_json_file: apps/cnx-float/package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/cnx-float/pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm --dir apps/cnx-float install --frozen-lockfile
+      - name: Build and run Vitest suite
+        run: |
+          pnpm --dir apps/cnx-float build
+          pnpm --dir apps/cnx-float test
+      - name: Upload built frontend dist artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cnx-float-dist
+          path: apps/cnx-float/dist
+          if-no-files-found: error
+
+  float-tauri:
+    name: Float Quick Switcher Tauri Backend (${{ matrix.os }})
+    needs: [float-frontend]
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
+      - name: Install Tauri Linux system libraries
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Download built frontend dist artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: cnx-float-dist
+          path: apps/cnx-float/dist
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: apps/cnx-float/src-tauri
+      - name: Check formatting
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo fmt --manifest-path apps/cnx-float/src-tauri/Cargo.toml -- --check
+      - name: Run Clippy
+        run: cargo clippy --manifest-path apps/cnx-float/src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Run tests
+        run: cargo test --manifest-path apps/cnx-float/src-tauri/Cargo.toml --locked
+
+  cmdpal:
+    name: Windows Command Palette Extension
+    timeout-minutes: 15
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 9.0.x
+          cache: true
+          cache-dependency-path: extensions/cnx-cmdpal/**/*.csproj
+      - name: Run CnxCmdPal.Tests xUnit suite
+        run: dotnet test extensions/cnx-cmdpal/CnxCmdPal.Tests/CnxCmdPal.Tests.csproj -c Release -p:Platform=x64 -p:GenerateAppxPackageOnBuild=false
+      - name: Build and package CnxCmdPal x64 MSIX
+        shell: pwsh
+        run: ./extensions/cnx-cmdpal/scripts/build-msix.ps1 -Platform x64 -Configuration Release

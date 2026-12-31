@@ -1,0 +1,30 @@
+name: Bug report
+description: Report a defect in cnx CLI, cnx-float, or cnx-cmdpal
+title: "[BUG] "
+labels: ["bug", "kind/triage"]
+body:
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Surface
+      options:
+        - cnx CLI / cnx-core
+        - cnx-float (Tauri desktop quick switcher)
+        - cnx-cmdpal (Windows PowerToys Command Palette)
+        - Static KB site (jekyll-obsidian)
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostic Output (`cnx doctor --json`)
+      description: Run `cnx doctor --json` and `cnx --version` (redact private vault paths if needed) and paste below.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction Steps
+    validations:
+      required: true
