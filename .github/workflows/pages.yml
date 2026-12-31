@@ -30,10 +30,17 @@ jobs:
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d
       - name: Build the site
         id: build
-        uses: wowfun/jekyll-obsidian@v0.4.0
+        uses: wowfun/jekyll-obsidian@6582f954f9ffe26e64c2542f5dbd2683750f4a2c # v0.4.0.rc1
         with:
           url: ${{ steps.pages.outputs.origin || 'https://example.invalid' }}
           baseurl: ${{ github.event_name == 'pull_request' && '/preview' || steps.pages.outputs.base_path }}
+      - name: Assert positive index.html, /edit/main/, and zero /edit/master/ (G3-DOCS)
+        env:
+          SITE_PATH: ${{ steps.build.outputs.site-path }}
+        run: |
+          test -f "$SITE_PATH/index.html"
+          grep -rq '/edit/main/' "$SITE_PATH"
+          ! grep -rq '/edit/master/' "$SITE_PATH"
       - name: Upload the site
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9

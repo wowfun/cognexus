@@ -11,7 +11,7 @@
   <Identity
     Name="CogNexus.CommandPalette"
     Publisher="CN=CogNexus"
-    Version="0.1.0.0" />
+    Version="0.0.1.0" />
 
   <Properties>
     <DisplayName>CogNexus for Command Palette</DisplayName>

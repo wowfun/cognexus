@@ -508,7 +508,7 @@ dependencies = [
 
 [[package]]
 name = "cnx-core"
-version = "0.1.0"
+version = "0.0.1-rc.1"
 dependencies = [
  "aho-corasick",
  "blake3",
@@ -527,7 +527,7 @@ dependencies = [
 
 [[package]]
 name = "cnx-float"
-version = "0.1.0"
+version = "0.0.1-rc.1"
 dependencies = [
  "cnx-core",
  "serde",
