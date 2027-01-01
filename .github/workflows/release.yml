@@ -88,9 +88,9 @@ jobs:
         working-directory: apps/cnx-float
         shell: bash
         run: |
-          printf '{"bundle":{"active":true,"targets":["nsis"]}}\n' > tauri.nsis.json
-          npx --yes @tauri-apps/cli@2.13.1 build --bundles nsis --config tauri.nsis.json
-          rm -f tauri.nsis.json
+          printf '{"bundle":{"active":true,"targets":["nsis"]}}\n' | tee tauri.nsis.json src-tauri/tauri.nsis.json >/dev/null
+          npx --yes @tauri-apps/cli@2.13.1 build --bundles nsis --config tauri.nsis.json -- --locked
+          rm -f tauri.nsis.json src-tauri/tauri.nsis.json
       - uses: actions/upload-artifact@v4
         with:
           name: cnx-float-win-x64
@@ -140,7 +140,11 @@ jobs:
             const { execFileSync } = require("node:child_process");
             const commitSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
             const lines = fs.readFileSync("release-assets/SHA256SUMS.txt", "utf8").trim().split(/\n/);
-            const artifacts = lines.map(l => { const [sha256, name] = l.trim().split(/\s+/); return { name, sha256 }; });
+            const artifacts = lines.map(l => {
+              const match = /^([0-9a-f]{64})\s+\*?(.+)$/.exec(l.trim());
+              if (!match) throw new Error(`Malformed SHA256SUMS line: ${l}`);
+              return { name: match[2], sha256: match[1] };
+            });
             const cargoVer = /version\s*=\s*"([^"]+)"/.exec(fs.readFileSync("Cargo.toml", "utf8"))[1];
             fs.writeFileSync("release-assets/receipt.json", JSON.stringify({
               repo: "wowfun/cognexus",

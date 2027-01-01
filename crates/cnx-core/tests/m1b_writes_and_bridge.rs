@@ -856,7 +856,27 @@ fn warm_captures_reuse_cached_lexicon_and_post_write_failure_marks_dirty_log() {
     );
     sync_vault(&profile, SyncOptions::default()).unwrap();
 
-    let hits_before = cnx_core::sync::lexicon_cache_hits();
+    let hits_before = cnx_core::sync::lexicon_cache_hits_for(&profile.canonical_key);
+    // Creating a corpus-only note (`docs/Inbox.md`) does not mutate lexicon symbols, so it hits
+    // the cached ConceptLexicon immediately even on first file creation (+1 hit).
+    let inbox_cap = append_capture(
+        &profile,
+        &CaptureInput {
+            text: "Inbox capture referencing Working Memory Budget.".to_string(),
+            target_file: Some("docs/Inbox.md".to_string()),
+            gates: WriteGateFlags::default(),
+        },
+    )
+    .unwrap();
+    assert!(!inbox_cap.written_index_pending);
+    assert_eq!(
+        cnx_core::sync::lexicon_cache_hits_for(&profile.canonical_key),
+        hits_before + 1
+    );
+
+    // For default daily-note captures (`docs/Daily/<YYYY>/<YYYY-MM-DD>.md`), capture 1 creates the
+    // new non-corpus-only daily note (refreshing the symbol table and re-seeding the cache), and
+    // consecutive warm captures 2 and 3 hit the cached ConceptLexicon (+2 hits).
     for idx in 1..=3 {
         let cap = append_capture(
             &profile,
@@ -869,10 +889,11 @@ fn warm_captures_reuse_cached_lexicon_and_post_write_failure_marks_dirty_log() {
         .unwrap();
         assert!(!cap.written_index_pending);
     }
-    let hits_after = cnx_core::sync::lexicon_cache_hits();
-    assert!(
-        hits_after >= hits_before + 3,
-        "consecutive targeted captures must hit the in-process cached ConceptLexicon (before={hits_before}, after={hits_after})"
+    let hits_after = cnx_core::sync::lexicon_cache_hits_for(&profile.canonical_key);
+    assert_eq!(
+        hits_after,
+        hits_before + 3,
+        "corpus-only creation (+1) and consecutive warm daily-note captures (+2) must deterministically hit the cached ConceptLexicon (before={hits_before}, after={hits_after})"
     );
 
     // Simulated post-write index refresh failure on `create_concept_note` must append to

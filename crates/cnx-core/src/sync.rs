@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const LEXICON_CACHE_CAPACITY: usize = 8;
+const LEXICON_CACHE_CAPACITY: usize = 32;
 static LEXICON_GEN_NONCE: AtomicU64 = AtomicU64::new(1);
 static LEXICON_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
 
@@ -40,6 +40,7 @@ struct CachedLexiconEntry {
     lexicon_generation: u64,
     autolink_cfg_sig: String,
     lexicon: Arc<ConceptLexicon>,
+    hits: u64,
 }
 
 fn lexicon_cache() -> &'static Mutex<VecDeque<CachedLexiconEntry>> {
@@ -63,7 +64,8 @@ fn lookup_cached_lexicon(
             && e.canonical_key == canonical_key
             && e.autolink_cfg_sig == autolink_cfg_sig
     })?;
-    let entry = guard.remove(pos)?;
+    let mut entry = guard.remove(pos)?;
+    entry.hits = entry.hits.saturating_add(1);
     let lex = Arc::clone(&entry.lexicon);
     guard.push_front(entry);
     LEXICON_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
@@ -82,6 +84,10 @@ fn store_cached_lexicon(
     let mut guard = lexicon_cache()
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
+    let prev_hits = guard
+        .iter()
+        .find(|e| e.canonical_key == canonical_key)
+        .map_or(0, |e| e.hits);
     guard.retain(|e| e.canonical_key != canonical_key);
     if guard.len() >= LEXICON_CACHE_CAPACITY {
         guard.pop_back();
@@ -91,6 +97,7 @@ fn store_cached_lexicon(
         lexicon_generation,
         autolink_cfg_sig: autolink_cfg_sig.to_string(),
         lexicon,
+        hits: prev_hits,
     });
 }
 
@@ -104,6 +111,17 @@ fn fresh_lexicon_generation(prev_lexicon_gen: u64) -> u64 {
 #[doc(hidden)]
 pub fn lexicon_cache_hits() -> u64 {
     LEXICON_CACHE_HITS.load(Ordering::Relaxed)
+}
+
+#[doc(hidden)]
+pub fn lexicon_cache_hits_for(canonical_key: &str) -> u64 {
+    let guard = lexicon_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    guard
+        .iter()
+        .find(|e| e.canonical_key == canonical_key)
+        .map_or(0, |e| e.hits)
 }
 
 /// Hard safety cap (16 MiB) preventing multi-hundred-MB files from exhausting process memory.
