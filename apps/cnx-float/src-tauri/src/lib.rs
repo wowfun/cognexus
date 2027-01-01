@@ -721,7 +721,7 @@ fn launch_url_preferring_chrome(url: &str) -> Result<(), IpcError> {
             return Ok(());
         }
         let escaped = url.replace('\'', "''");
-        return spawn_detached(
+        spawn_detached(
             Path::new("powershell.exe"),
             &[
                 "-NoProfile",
@@ -730,7 +730,7 @@ fn launch_url_preferring_chrome(url: &str) -> Result<(), IpcError> {
                 &format!("Start-Process '{escaped}'"),
             ],
         )
-        .map_err(|msg| IpcError::new("browser_launch_failed", msg));
+        .map_err(|msg| IpcError::new("browser_launch_failed", msg))
     }
 
     #[cfg(target_os = "macos")]
@@ -751,8 +751,8 @@ fn launch_url_preferring_chrome(url: &str) -> Result<(), IpcError> {
                 return Ok(());
             }
         }
-        return spawn_detached(Path::new("open"), &[url])
-            .map_err(|msg| IpcError::new("browser_launch_failed", msg));
+        spawn_detached(Path::new("open"), &[url])
+            .map_err(|msg| IpcError::new("browser_launch_failed", msg))
     }
 
     #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
