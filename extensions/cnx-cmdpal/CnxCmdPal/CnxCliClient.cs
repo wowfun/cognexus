@@ -35,8 +35,9 @@ public interface ICnxCliClient
 
 /// <summary>
 /// Invokes the native Windows <c>cnx.exe --json</c> binary so Command Palette shares the exact
-/// per-OS SQLite WAL cache (<c>%LOCALAPPDATA%\cnx\cache\&lt;vault_id&gt;\</c>) and write gates
-/// with <c>cnx.exe</c> and <c>cnx-float.exe</c>.
+/// XDG SQLite WAL cache (<c>%USERPROFILE%\.cache\cognexus\&lt;vault_id&gt;\</c> by default, or
+/// <c>%XDG_CACHE_HOME%\cognexus\&lt;vault_id&gt;\</c>) and write gates with <c>cnx.exe</c>
+/// and <c>cnx-float.exe</c>.
 /// </summary>
 public sealed class CnxCliClient : ICnxCliClient
 {
@@ -303,16 +304,6 @@ public sealed class CnxCliClient : ICnxCliClient
             }
 
             return (null, $"CNX_CLI_PATH points to a missing file: '{envOverride}'.");
-        }
-
-        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (!string.IsNullOrEmpty(localAppData))
-        {
-            var programCandidate = Path.Combine(localAppData, "Programs", "cnx", "cnx.exe");
-            if (File.Exists(programCandidate))
-            {
-                return (programCandidate, null);
-            }
         }
 
         var pathEnv = Environment.GetEnvironmentVariable("PATH");

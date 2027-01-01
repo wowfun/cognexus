@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
 
@@ -7,9 +7,50 @@ fn cnx_bin() -> &'static str {
     env!("CARGO_BIN_EXE_cnx")
 }
 
-fn setup_test_vault(visibility: &str) -> (TempDir, TempDir) {
+struct TestEnv {
+    _root: TempDir,
+    home: PathBuf,
+    xdg_config: PathBuf,
+    xdg_state: PathBuf,
+    xdg_cache: PathBuf,
+    cache_dir: PathBuf,
+}
+
+impl TestEnv {
+    fn new() -> Self {
+        let root = TempDir::new().unwrap();
+        let home = root.path().join("home");
+        let xdg_config = root.path().join("xdg-config");
+        let xdg_state = root.path().join("xdg-state");
+        let xdg_cache = root.path().join("xdg-cache");
+        let cache_dir = root.path().join("cache");
+        fs::create_dir_all(&home).unwrap();
+        Self {
+            _root: root,
+            home,
+            xdg_config,
+            xdg_state,
+            xdg_cache,
+            cache_dir,
+        }
+    }
+
+    fn cmd(&self) -> Command {
+        let mut cmd = Command::new(cnx_bin());
+        cmd.env("HOME", &self.home)
+            .env("USERPROFILE", &self.home)
+            .env("XDG_CONFIG_HOME", &self.xdg_config)
+            .env("XDG_STATE_HOME", &self.xdg_state)
+            .env("XDG_CACHE_HOME", &self.xdg_cache)
+            .env("CNX_CACHE_DIR", &self.cache_dir)
+            .env("CNX_OBSIDIAN_CONFIG", "")
+            .env_remove("CNX_VAULT");
+        cmd
+    }
+}
+
+fn setup_test_vault(visibility: &str) -> TempDir {
     let vault_dir = TempDir::new().unwrap();
-    let cache_dir = TempDir::new().unwrap();
     fs::create_dir_all(vault_dir.path().join("docs")).unwrap();
     fs::create_dir_all(vault_dir.path().join("notes")).unwrap();
     fs::create_dir_all(vault_dir.path().join(".agents/config/cognexus")).unwrap();
@@ -27,21 +68,20 @@ fn setup_test_vault(visibility: &str) -> (TempDir, TempDir) {
     .unwrap();
     fs::write(vault_dir.path().join("docs/Shared.md"), "Docs shared.\n").unwrap();
     fs::write(vault_dir.path().join("notes/Shared.md"), "Notes shared.\n").unwrap();
-    (vault_dir, cache_dir)
+    vault_dir
 }
 
 #[test]
 fn cli_bare_prints_help_and_unknown_flag_is_rejected() {
+    let env = TestEnv::new();
     let empty_dir = TempDir::new().unwrap();
 
-    let bare = Command::new(cnx_bin())
-        .current_dir(empty_dir.path())
-        .output()
-        .unwrap();
+    let bare = env.cmd().current_dir(empty_dir.path()).output().unwrap();
     assert_eq!(bare.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&bare.stdout).contains("Usage: cnx"));
 
-    let bad_flag = Command::new(cnx_bin())
+    let bad_flag = env
+        .cmd()
         .current_dir(empty_dir.path())
         .args(["--hel", "--json"])
         .output()
@@ -53,11 +93,12 @@ fn cli_bare_prints_help_and_unknown_flag_is_rejected() {
 
 #[test]
 fn cli_shorthand_global_flags_local_private_cap_routing_and_clean_envelopes() {
-    let (pub_vault, pub_cache) = setup_test_vault("public");
+    let env = TestEnv::new();
+    let pub_vault = setup_test_vault("public");
 
     // 1. Shorthand `cnx Alpha --vault <dir> --json` works with trailing global `--vault`!
-    let short_ok = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", pub_cache.path())
+    let short_ok = env
+        .cmd()
         .arg("Alpha")
         .arg("--vault")
         .arg(pub_vault.path())
@@ -74,16 +115,16 @@ fn cli_shorthand_global_flags_local_private_cap_routing_and_clean_envelopes() {
 
     // 2. `cnx rel Alpha --json` alias emits identical data payload to `cnx links Alpha --json`,
     //    and global `cnx links --display-graph --json` works without `<term>`!
-    let rel_ok = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", pub_cache.path())
+    let rel_ok = env
+        .cmd()
         .arg("--vault")
         .arg(pub_vault.path())
         .args(["rel", "Alpha", "--json"])
         .output()
         .unwrap();
     assert_eq!(rel_ok.status.code(), Some(0));
-    let links_ok = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", pub_cache.path())
+    let links_ok = env
+        .cmd()
         .arg("--vault")
         .arg(pub_vault.path())
         .args(["links", "Alpha", "--json"])
@@ -94,8 +135,8 @@ fn cli_shorthand_global_flags_local_private_cap_routing_and_clean_envelopes() {
     let links_json: serde_json::Value = serde_json::from_slice(&links_ok.stdout).unwrap();
     assert_eq!(rel_json["data"], links_json["data"]);
 
-    let global_dg = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", pub_cache.path())
+    let global_dg = env
+        .cmd()
         .arg("--vault")
         .arg(pub_vault.path())
         .args(["links", "--display-graph", "--max-nodes", "16", "--json"])
@@ -107,8 +148,8 @@ fn cli_shorthand_global_flags_local_private_cap_routing_and_clean_envelopes() {
     assert!(global_dg_json["data"]["total_nodes"].as_u64().unwrap() >= 2);
 
     // 3. Typo `cnx gett Alpha` suggests `cnx get`
-    let typo = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", pub_cache.path())
+    let typo = env
+        .cmd()
         .arg("--vault")
         .arg(pub_vault.path())
         .args(["gett", "Alpha"])
@@ -118,8 +159,8 @@ fn cli_shorthand_global_flags_local_private_cap_routing_and_clean_envelopes() {
     assert!(String::from_utf8_lossy(&typo.stderr).contains("did you mean `cnx get`?"));
 
     // 4. Writing to a public vault without `--allow-public-write` emits Contract 1.3 JSON error envelope
-    let refused = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", pub_cache.path())
+    let refused = env
+        .cmd()
         .arg("--vault")
         .arg(pub_vault.path())
         .args(["new", "Beta", "--json"])
@@ -134,13 +175,10 @@ fn cli_shorthand_global_flags_local_private_cap_routing_and_clean_envelopes() {
 
     // 5. `cnx cap` from a PUBLIC cwd reroutes to the private vault switched via `cnx active`,
     //    while `cnx cap` inside another LOCAL PRIVATE vault stays in that local private vault!
-    let (default_priv_vault, default_priv_cache) = setup_test_vault("private");
-    let (local_priv_vault, local_priv_cache) = setup_test_vault("private");
-    let xdg_dir = TempDir::new().unwrap();
-    let set_active = Command::new(cnx_bin())
-        .env("XDG_CONFIG_HOME", xdg_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
-        .env_remove("CNX_VAULT")
+    let default_priv_vault = setup_test_vault("private");
+    let local_priv_vault = setup_test_vault("private");
+    let set_active = env
+        .cmd()
         .arg("active")
         .arg(default_priv_vault.path())
         .arg("--json")
@@ -148,11 +186,9 @@ fn cli_shorthand_global_flags_local_private_cap_routing_and_clean_envelopes() {
         .unwrap();
     assert_eq!(set_active.status.code(), Some(0));
 
-    let routed_from_pub = Command::new(cnx_bin())
+    let routed_from_pub = env
+        .cmd()
         .current_dir(pub_vault.path())
-        .env("XDG_CONFIG_HOME", xdg_dir.path())
-        .env("CNX_CACHE_DIR", default_priv_cache.path())
-        .env_remove("CNX_VAULT")
         .args([
             "cap",
             "Captured from public repo into default private vault discussing Alpha.",
@@ -174,11 +210,9 @@ fn cli_shorthand_global_flags_local_private_cap_routing_and_clean_envelopes() {
     assert!(default_priv_vault.path().join(&daily_rel).is_file());
     assert!(!pub_vault.path().join(&daily_rel).exists());
 
-    let stayed_in_local_priv = Command::new(cnx_bin())
+    let stayed_in_local_priv = env
+        .cmd()
         .current_dir(local_priv_vault.path())
-        .env("XDG_CONFIG_HOME", xdg_dir.path())
-        .env("CNX_CACHE_DIR", local_priv_cache.path())
-        .env_remove("CNX_VAULT")
         .args(["cap", "Captured into local private vault.", "--json"])
         .output()
         .unwrap();
@@ -190,8 +224,8 @@ fn cli_shorthand_global_flags_local_private_cap_routing_and_clean_envelopes() {
 
     // 6. `cnx link --apply` without `<path>` or `--all` refuses whole-vault rewrite;
     //    passing `<path>` drains deferred `dirty_paths.log` and materializes `[[Alpha]]`!
-    let missing_scope = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", default_priv_cache.path())
+    let missing_scope = env
+        .cmd()
         .arg("--vault")
         .arg(default_priv_vault.path())
         .args(["link", "--apply", "--json"])
@@ -202,8 +236,8 @@ fn cli_shorthand_global_flags_local_private_cap_routing_and_clean_envelopes() {
         serde_json::from_slice(&missing_scope.stdout).unwrap();
     assert_eq!(missing_scope_json["error_code"], "missing_target_scope");
 
-    let applied = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", default_priv_cache.path())
+    let applied = env
+        .cmd()
         .arg("--vault")
         .arg(default_priv_vault.path())
         .args(["link", &daily_rel, "--apply", "--json"])
@@ -218,8 +252,8 @@ fn cli_shorthand_global_flags_local_private_cap_routing_and_clean_envelopes() {
 
     // 7. Leading-dash positionals after `--` (`cnx cap -- "- buy milk"` and `cnx search -- "-flag"`) succeed
     //    and write verbatim text on a new line without prepending a bullet or timestamp!
-    let dash_cap = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", default_priv_cache.path())
+    let dash_cap = env
+        .cmd()
         .arg("--vault")
         .arg(default_priv_vault.path())
         .args(["cap", "--json", "--", "- buy milk"])
@@ -229,8 +263,8 @@ fn cli_shorthand_global_flags_local_private_cap_routing_and_clean_envelopes() {
     let daily_with_dash = fs::read_to_string(default_priv_vault.path().join(&daily_rel)).unwrap();
     assert!(daily_with_dash.ends_with("\n- buy milk\n"));
 
-    let dash_flag_cap = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", default_priv_cache.path())
+    let dash_flag_cap = env
+        .cmd()
         .arg("--vault")
         .arg(default_priv_vault.path())
         .args(["cap", "--json", "--", "-leading-dash note"])
@@ -238,8 +272,8 @@ fn cli_shorthand_global_flags_local_private_cap_routing_and_clean_envelopes() {
         .unwrap();
     assert_eq!(dash_flag_cap.status.code(), Some(0));
 
-    let dash_search = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", default_priv_cache.path())
+    let dash_search = env
+        .cmd()
         .arg("--vault")
         .arg(default_priv_vault.path())
         .args(["search", "--segments", "--json", "--", "-leading-dash"])
@@ -255,12 +289,13 @@ fn cli_shorthand_global_flags_local_private_cap_routing_and_clean_envelopes() {
 
 #[test]
 fn cli_flag_validation_consistent_ambiguous_exit_code_2_and_ob_json_hoisting() {
-    let (vault_dir, cache_dir) = setup_test_vault("private");
+    let env = TestEnv::new();
+    let vault_dir = setup_test_vault("private");
 
     // Removed `--dry-run` flag is rejected as `unknown_flag`, and `--all` without `--apply`
     // is rejected by clap `requires = "apply"`.
-    let removed_dry_run = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
+    let removed_dry_run = env
+        .cmd()
         .arg("--vault")
         .arg(vault_dir.path())
         .args(["link", "--dry-run", "--json"])
@@ -270,8 +305,8 @@ fn cli_flag_validation_consistent_ambiguous_exit_code_2_and_ob_json_hoisting() {
     let removed_json: serde_json::Value = serde_json::from_slice(&removed_dry_run.stdout).unwrap();
     assert_eq!(removed_json["error_code"], "unknown_flag");
 
-    let orphan_all = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
+    let orphan_all = env
+        .cmd()
         .arg("--vault")
         .arg(vault_dir.path())
         .args(["link", "--all", "--json"])
@@ -288,8 +323,8 @@ fn cli_flag_validation_consistent_ambiguous_exit_code_2_and_ob_json_hoisting() {
     );
 
     // Huge `--limit` clamps safely to `MAX_CLI_LIMIT` without panic or failure.
-    let huge_limit = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
+    let huge_limit = env
+        .cmd()
         .arg("--vault")
         .arg(vault_dir.path())
         .args(["search", "Alpha", "--limit", "999999", "--json"])
@@ -298,8 +333,8 @@ fn cli_flag_validation_consistent_ambiguous_exit_code_2_and_ob_json_hoisting() {
     assert_eq!(huge_limit.status.code(), Some(0));
 
     // `--expect-blake3` without `--apply` is rejected immediately by clap `requires = "apply"`
-    let orphan_expect = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
+    let orphan_expect = env
+        .cmd()
         .arg("--vault")
         .arg(vault_dir.path())
         .args([
@@ -328,8 +363,8 @@ fn cli_flag_validation_consistent_ambiguous_exit_code_2_and_ob_json_hoisting() {
         vec!["open", "Shared", "--dry-run-uri", "--json"],
         vec!["search", "Alpha", "--category", "Shared", "--json"],
     ] {
-        let out = Command::new(cnx_bin())
-            .env("CNX_CACHE_DIR", cache_dir.path())
+        let out = env
+            .cmd()
             .arg("--vault")
             .arg(vault_dir.path())
             .args(&args)
@@ -344,8 +379,8 @@ fn cli_flag_validation_consistent_ambiguous_exit_code_2_and_ob_json_hoisting() {
     }
 
     // `cnx ob version --json` hoists `--json` instead of passing `--json` to `Obsidian.com`!
-    let ob_json_out = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
+    let ob_json_out = env
+        .cmd()
         .env(
             "CNX_OBSIDIAN_BIN",
             vault_dir.path().join("missing-obsidian"),
@@ -361,8 +396,8 @@ fn cli_flag_validation_consistent_ambiguous_exit_code_2_and_ob_json_hoisting() {
     assert_eq!(ob_parsed["data"]["state"], "not_installed");
 
     // `cnx open Alpha --dry-run-uri --json` emits vault-bound `obsidian://open?path=...`
-    let open_uri = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
+    let open_uri = env
+        .cmd()
         .env(
             "CNX_OBSIDIAN_BIN",
             vault_dir.path().join("missing-obsidian"),
@@ -384,10 +419,9 @@ fn cli_flag_validation_consistent_ambiguous_exit_code_2_and_ob_json_hoisting() {
 
 #[test]
 fn cli_obsidian_registry_discovery_vault_commands_and_unbound_ob() {
+    let env = TestEnv::new();
     let parent = TempDir::new().unwrap();
     let empty_cwd = TempDir::new().unwrap();
-    let xdg_empty = TempDir::new().unwrap();
-    let cache_dir = TempDir::new().unwrap();
 
     // Two vaults registered in obsidian.json: `cognexus-pub` (open, public) and `personal-kb` (closed, plain private vault).
     let pub_vault = parent.path().join("cognexus-pub");
@@ -426,12 +460,10 @@ fn cli_obsidian_registry_discovery_vault_commands_and_unbound_ob() {
     .unwrap();
 
     // 1. `cnx vaults` from outside any vault lists registered Obsidian vaults cleanly.
-    let vaults_out = Command::new(cnx_bin())
+    let vaults_out = env
+        .cmd()
         .current_dir(empty_cwd.path())
-        .env("XDG_CONFIG_HOME", xdg_empty.path())
-        .env("CNX_CACHE_DIR", cache_dir.path())
         .env("CNX_OBSIDIAN_CONFIG", &obsidian_cfg)
-        .env_remove("CNX_VAULT")
         .args(["vaults"])
         .output()
         .unwrap();
@@ -442,12 +474,10 @@ fn cli_obsidian_registry_discovery_vault_commands_and_unbound_ob() {
         vec!["cognexus-pub", "personal-kb"]
     );
 
-    let vaults_total = Command::new(cnx_bin())
+    let vaults_total = env
+        .cmd()
         .current_dir(empty_cwd.path())
-        .env("XDG_CONFIG_HOME", xdg_empty.path())
-        .env("CNX_CACHE_DIR", cache_dir.path())
         .env("CNX_OBSIDIAN_CONFIG", &obsidian_cfg)
-        .env_remove("CNX_VAULT")
         .args(["vaults", "total"])
         .output()
         .unwrap();
@@ -457,10 +487,9 @@ fn cli_obsidian_registry_discovery_vault_commands_and_unbound_ob() {
     // An unregistered selection remains available alongside the Obsidian choices.
     let external = parent.path().join("external");
     fs::create_dir(&external).unwrap();
-    let available = Command::new(cnx_bin())
+    let available = env
+        .cmd()
         .current_dir(empty_cwd.path())
-        .env("XDG_CONFIG_HOME", xdg_empty.path())
-        .env("CNX_CACHE_DIR", cache_dir.path())
         .env("CNX_OBSIDIAN_CONFIG", &obsidian_cfg)
         .env("CNX_VAULT", &external)
         .args(["vaults", "--json"])
@@ -475,12 +504,10 @@ fn cli_obsidian_registry_discovery_vault_commands_and_unbound_ob() {
     assert_eq!(choices[2]["source"], "configured");
 
     // 2. `cnx vault` falls back to Obsidian's open vault automatically; `info=name` and `vault=<name>` work!
-    let vault_out = Command::new(cnx_bin())
+    let vault_out = env
+        .cmd()
         .current_dir(empty_cwd.path())
-        .env("XDG_CONFIG_HOME", xdg_empty.path())
-        .env("CNX_CACHE_DIR", cache_dir.path())
         .env("CNX_OBSIDIAN_CONFIG", &obsidian_cfg)
-        .env_remove("CNX_VAULT")
         .args(["vault"])
         .output()
         .unwrap();
@@ -489,12 +516,10 @@ fn cli_obsidian_registry_discovery_vault_commands_and_unbound_ob() {
     assert!(vault_txt.contains("name\tcognexus-pub"));
     assert!(vault_txt.contains("files\t1"));
 
-    let by_name = Command::new(cnx_bin())
+    let by_name = env
+        .cmd()
         .current_dir(empty_cwd.path())
-        .env("XDG_CONFIG_HOME", xdg_empty.path())
-        .env("CNX_CACHE_DIR", cache_dir.path())
         .env("CNX_OBSIDIAN_CONFIG", &obsidian_cfg)
-        .env_remove("CNX_VAULT")
         .args(["vault=personal-kb", "vault", "info=name"])
         .output()
         .unwrap();
@@ -505,12 +530,10 @@ fn cli_obsidian_registry_discovery_vault_commands_and_unbound_ob() {
     );
 
     // 3. Public vault write guard remains strictly enforced even when discovered via obsidian.json!
-    let pub_refused = Command::new(cnx_bin())
+    let pub_refused = env
+        .cmd()
         .current_dir(empty_cwd.path())
-        .env("XDG_CONFIG_HOME", xdg_empty.path())
-        .env("CNX_CACHE_DIR", cache_dir.path())
         .env("CNX_OBSIDIAN_CONFIG", &obsidian_cfg)
-        .env_remove("CNX_VAULT")
         .args(["create", "name=BlockedNote", "content=hello", "format=json"])
         .output()
         .unwrap();
@@ -539,12 +562,10 @@ fn cli_obsidian_registry_discovery_vault_commands_and_unbound_ob() {
         p
     };
 
-    let ob_unbound = Command::new(cnx_bin())
+    let ob_unbound = env
+        .cmd()
         .current_dir(empty_cwd.path())
-        .env("XDG_CONFIG_HOME", xdg_empty.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
         .env("CNX_OBSIDIAN_BIN", &mock_ob)
-        .env_remove("CNX_VAULT")
         .args(["ob", "vault"])
         .output()
         .unwrap();
@@ -554,12 +575,11 @@ fn cli_obsidian_registry_discovery_vault_commands_and_unbound_ob() {
         "args:vault"
     );
 
-    let ob_global_vaults = Command::new(cnx_bin())
+    let ob_global_vaults = env
+        .cmd()
         .current_dir(empty_cwd.path())
-        .env("XDG_CONFIG_HOME", xdg_empty.path())
         .env("CNX_OBSIDIAN_CONFIG", &obsidian_cfg)
         .env("CNX_OBSIDIAN_BIN", &mock_ob)
-        .env_remove("CNX_VAULT")
         .args(["ob", "vaults"])
         .output()
         .unwrap();
@@ -572,12 +592,10 @@ fn cli_obsidian_registry_discovery_vault_commands_and_unbound_ob() {
     // A configured CogNexus folder need not be registered in Obsidian.
     fs::write(external.join("Harness.md"), "# Harness").unwrap();
     let open = |root: &Path, binary: &Path| {
-        Command::new(cnx_bin())
+        env.cmd()
             .current_dir(empty_cwd.path())
-            .env("XDG_CONFIG_HOME", xdg_empty.path())
             .env("CNX_OBSIDIAN_CONFIG", &obsidian_cfg)
             .env("CNX_OBSIDIAN_BIN", binary)
-            .env("CNX_CACHE_DIR", cache_dir.path())
             .env("CNX_VAULT", root)
             .args(["open", "Harness", "--json"])
             .output()
@@ -624,16 +642,15 @@ fn cli_obsidian_registry_discovery_vault_commands_and_unbound_ob() {
 
 #[test]
 fn cli_obsidian_aligned_ordinary_notes_files_read_append_backlinks_and_orphans() {
+    let env = TestEnv::new();
     let vault_dir = TempDir::new().unwrap();
-    let cache_dir = TempDir::new().unwrap();
     fs::create_dir_all(vault_dir.path().join("notes")).unwrap();
     fs::write(vault_dir.path().join("Alpha.md"), "Alpha base note.\n").unwrap();
     fs::write(vault_dir.path().join("Island.md"), "Unlinked note.\n").unwrap();
 
     // 1. Create an ordinary plain-Markdown note with Obsidian CLI syntax (`create`, `name=`, `content=`).
-    let created = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let created = env
+        .cmd()
         .arg(format!("vault={}", vault_dir.path().display()))
         .args([
             "create",
@@ -660,9 +677,8 @@ fn cli_obsidian_aligned_ordinary_notes_files_read_append_backlinks_and_orphans()
     );
 
     // 2. Append verbatim multi-line text via `cnx append file=... content=...`.
-    let appended = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let appended = env
+        .cmd()
         .arg("--vault")
         .arg(vault_dir.path())
         .args([
@@ -675,9 +691,8 @@ fn cli_obsidian_aligned_ordinary_notes_files_read_append_backlinks_and_orphans()
     assert_eq!(appended.status.code(), Some(0));
 
     // 3. `cnx read file=...` returns raw Markdown verbatim.
-    let read_out = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let read_out = env
+        .cmd()
         .arg("--vault")
         .arg(vault_dir.path())
         .args(["read", "file=Meeting Notes"])
@@ -690,18 +705,16 @@ fn cli_obsidian_aligned_ordinary_notes_files_read_append_backlinks_and_orphans()
     );
 
     // 4. Inline append to a nested ordinary note via `path=` + `inline`.
-    let nested1 = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let nested1 = env
+        .cmd()
         .arg("--vault")
         .arg(vault_dir.path())
         .args(["append", "path=notes/Log.md", "content=Start", "inline"])
         .output()
         .unwrap();
     assert_eq!(nested1.status.code(), Some(0));
-    let nested2 = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let nested2 = env
+        .cmd()
         .arg("--vault")
         .arg(vault_dir.path())
         .args(["append", "path=notes/Log.md", "content= + end", "inline"])
@@ -714,9 +727,8 @@ fn cli_obsidian_aligned_ordinary_notes_files_read_append_backlinks_and_orphans()
     );
 
     // 5. `cnx files`, `cnx file`, `cnx search query=... path=...`, `cnx backlinks`, `cnx unresolved`, `cnx orphans`.
-    let folder_files = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let folder_files = env
+        .cmd()
         .arg("--vault")
         .arg(vault_dir.path())
         .args(["files", "folder=notes"])
@@ -728,9 +740,8 @@ fn cli_obsidian_aligned_ordinary_notes_files_read_append_backlinks_and_orphans()
         "notes/Log.md"
     );
 
-    let file_meta = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let file_meta = env
+        .cmd()
         .arg("--vault")
         .arg(vault_dir.path())
         .args(["file", "file=Alpha", "format=json"])
@@ -741,9 +752,8 @@ fn cli_obsidian_aligned_ordinary_notes_files_read_append_backlinks_and_orphans()
     assert_eq!(file_json["data"]["path"], "Alpha.md");
     assert_eq!(file_json["data"]["backlink_count"], 1);
 
-    let backlinks = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let backlinks = env
+        .cmd()
         .arg("--vault")
         .arg(vault_dir.path())
         .args(["backlinks", "file=Alpha", "counts"])
@@ -755,9 +765,8 @@ fn cli_obsidian_aligned_ordinary_notes_files_read_append_backlinks_and_orphans()
         "Meeting Notes.md\t1"
     );
 
-    let unresolved_counts = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let unresolved_counts = env
+        .cmd()
         .arg("--vault")
         .arg(vault_dir.path())
         .args(["unresolved", "counts"])
@@ -769,9 +778,8 @@ fn cli_obsidian_aligned_ordinary_notes_files_read_append_backlinks_and_orphans()
         "MissingTopic\t1"
     );
 
-    let orphans = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let orphans = env
+        .cmd()
         .arg("--vault")
         .arg(vault_dir.path())
         .args(["orphans"])
@@ -785,9 +793,8 @@ fn cli_obsidian_aligned_ordinary_notes_files_read_append_backlinks_and_orphans()
     assert!(orphan_lines.contains(&"Island.md"));
     assert!(!orphan_lines.contains(&"Alpha.md"));
 
-    let path_search = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let path_search = env
+        .cmd()
         .arg("--vault")
         .arg(vault_dir.path())
         .args(["search", "query=Start", "path=notes", "format=json"])
@@ -802,9 +809,8 @@ fn cli_obsidian_aligned_ordinary_notes_files_read_append_backlinks_and_orphans()
     );
 
     // 6. `create ... overwrite` atomically replaces an existing note.
-    let overwritten = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let overwritten = env
+        .cmd()
         .arg("--vault")
         .arg(vault_dir.path())
         .args([
@@ -828,9 +834,8 @@ fn cli_obsidian_aligned_ordinary_notes_files_read_append_backlinks_and_orphans()
         r#"{"folder":"Journal","format":"YYYY/YYYY-MM-DD"}"#,
     )
     .unwrap();
-    let cap_out = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let cap_out = env
+        .cmd()
         .arg("--vault")
         .arg(vault_dir.path())
         .args(["cap", "Daily note test entry", "format=json"])
@@ -846,9 +851,8 @@ fn cli_obsidian_aligned_ordinary_notes_files_read_append_backlinks_and_orphans()
 
     // 8. Common escape sequences (`\n`, `\t`, `\\`, `\"`, `\uXXXX`) decode on positional `cnx cap`,
     //    preserving leading `\t`, while `--raw` preserves backslashes verbatim.
-    let esc_cap = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let esc_cap = env
+        .cmd()
         .arg("--vault")
         .arg(vault_dir.path())
         .args(["cap", r#"\tIndented\nCol1\tCol2 \"ok\" \\path \u2192 done"#])
@@ -856,9 +860,8 @@ fn cli_obsidian_aligned_ordinary_notes_files_read_append_backlinks_and_orphans()
         .unwrap();
     assert_eq!(esc_cap.status.code(), Some(0));
 
-    let raw_cap = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let raw_cap = env
+        .cmd()
         .arg("--vault")
         .arg(vault_dir.path())
         .args(["cap", "--raw", r"C:\new\tab"])
@@ -874,9 +877,8 @@ fn cli_obsidian_aligned_ordinary_notes_files_read_append_backlinks_and_orphans()
 
 #[test]
 fn cli_init_and_active_vault_switching_lifecycle() {
+    let env = TestEnv::new();
     let parent = TempDir::new().unwrap();
-    let xdg_dir = TempDir::new().unwrap();
-    let cache_dir = TempDir::new().unwrap();
     let outside_cwd = TempDir::new().unwrap();
 
     let vault_one = parent.path().join("alpha-vault");
@@ -896,12 +898,9 @@ fn cli_init_and_active_vault_switching_lifecycle() {
     fs::write(pub_repo.join("docs/Index.md"), "Public docs home.\n").unwrap();
 
     // 1. `cnx init` initializes current folder as a private vault and indexes existing notes.
-    let init1 = Command::new(cnx_bin())
+    let init1 = env
+        .cmd()
         .current_dir(&vault_one)
-        .env("XDG_CONFIG_HOME", xdg_dir.path())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
-        .env_remove("CNX_VAULT")
         .args(["init", "--json"])
         .output()
         .unwrap();
@@ -922,12 +921,9 @@ fn cli_init_and_active_vault_switching_lifecycle() {
     );
 
     // 2. Re-running `cnx init` without `--force` refuses cleanly.
-    let init_dup = Command::new(cnx_bin())
+    let init_dup = env
+        .cmd()
         .current_dir(&vault_one)
-        .env("XDG_CONFIG_HOME", xdg_dir.path())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
-        .env_remove("CNX_VAULT")
         .args(["init", "--json"])
         .output()
         .unwrap();
@@ -936,12 +932,9 @@ fn cli_init_and_active_vault_switching_lifecycle() {
     assert_eq!(dup_json["error_code"], "vault_already_initialized");
 
     // 3. `cnx init --active` initializes `beta-vault` and activates it immediately.
-    let init2 = Command::new(cnx_bin())
+    let init2 = env
+        .cmd()
         .current_dir(&vault_two)
-        .env("XDG_CONFIG_HOME", xdg_dir.path())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
-        .env_remove("CNX_VAULT")
         .args(["init", "--active", "--json"])
         .output()
         .unwrap();
@@ -950,12 +943,9 @@ fn cli_init_and_active_vault_switching_lifecycle() {
     assert_eq!(init2_json["data"]["active_set"], true);
 
     // 4. `cnx init` auto-detects `.github/jekyll-obsidian.yml` -> public visibility + `docs` root.
-    let init_pub = Command::new(cnx_bin())
+    let init_pub = env
+        .cmd()
         .current_dir(&pub_repo)
-        .env("XDG_CONFIG_HOME", xdg_dir.path())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
-        .env_remove("CNX_VAULT")
         .args(["init", "--json"])
         .output()
         .unwrap();
@@ -965,12 +955,9 @@ fn cli_init_and_active_vault_switching_lifecycle() {
     assert_eq!(pub_json["data"]["index_roots"], serde_json::json!(["docs"]));
 
     // 5. Outside any vault, commands operate on the active vault (`beta-vault`).
-    let outside_beta = Command::new(cnx_bin())
+    let outside_beta = env
+        .cmd()
         .current_dir(outside_cwd.path())
-        .env("XDG_CONFIG_HOME", xdg_dir.path())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
-        .env_remove("CNX_VAULT")
         .args(["vault", "info=name"])
         .output()
         .unwrap();
@@ -981,12 +968,9 @@ fn cli_init_and_active_vault_switching_lifecycle() {
     );
 
     // 6. Inside `alpha-vault`, local workspace takes precedence over global `cnx active` (`beta-vault`).
-    let inside_alpha = Command::new(cnx_bin())
+    let inside_alpha = env
+        .cmd()
         .current_dir(&vault_one)
-        .env("XDG_CONFIG_HOME", xdg_dir.path())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
-        .env_remove("CNX_VAULT")
         .args(["vault", "info=name"])
         .output()
         .unwrap();
@@ -997,24 +981,18 @@ fn cli_init_and_active_vault_switching_lifecycle() {
     );
 
     // 7. `cnx active <alpha-vault>` switches default active vault; `cnx active` inspects it; `--clear` unsets it.
-    let switch = Command::new(cnx_bin())
+    let switch = env
+        .cmd()
         .current_dir(outside_cwd.path())
-        .env("XDG_CONFIG_HOME", xdg_dir.path())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
-        .env_remove("CNX_VAULT")
         .arg("active")
         .arg(&vault_one)
         .output()
         .unwrap();
     assert_eq!(switch.status.code(), Some(0));
 
-    let outside_alpha = Command::new(cnx_bin())
+    let outside_alpha = env
+        .cmd()
         .current_dir(outside_cwd.path())
-        .env("XDG_CONFIG_HOME", xdg_dir.path())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
-        .env_remove("CNX_VAULT")
         .args(["vault", "info=name"])
         .output()
         .unwrap();
@@ -1024,11 +1002,9 @@ fn cli_init_and_active_vault_switching_lifecycle() {
         "alpha-vault"
     );
 
-    let show_active = Command::new(cnx_bin())
+    let show_active = env
+        .cmd()
         .current_dir(outside_cwd.path())
-        .env("XDG_CONFIG_HOME", xdg_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
-        .env_remove("CNX_VAULT")
         .args(["active", "format=json"])
         .output()
         .unwrap();
@@ -1036,21 +1012,17 @@ fn cli_init_and_active_vault_switching_lifecycle() {
     let active_json: serde_json::Value = serde_json::from_slice(&show_active.stdout).unwrap();
     assert_eq!(active_json["data"]["active_vault"]["name"], "alpha-vault");
 
-    let cleared = Command::new(cnx_bin())
+    let cleared = env
+        .cmd()
         .current_dir(outside_cwd.path())
-        .env("XDG_CONFIG_HOME", xdg_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
-        .env_remove("CNX_VAULT")
         .args(["active", "--clear"])
         .output()
         .unwrap();
     assert_eq!(cleared.status.code(), Some(0));
 
-    let after_clear = Command::new(cnx_bin())
+    let after_clear = env
+        .cmd()
         .current_dir(outside_cwd.path())
-        .env("XDG_CONFIG_HOME", xdg_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
-        .env_remove("CNX_VAULT")
         .args(["vault", "--json"])
         .output()
         .unwrap();
@@ -1061,19 +1033,15 @@ fn cli_init_and_active_vault_switching_lifecycle() {
 
 #[test]
 fn cli_unified_short_option_aliases_work_across_subcommands() {
-    let dir = tempfile::tempdir().unwrap();
-    let cache_dir = tempfile::tempdir().unwrap();
-    let xdg_dir = tempfile::tempdir().unwrap();
+    let env = TestEnv::new();
+    let dir = TempDir::new().unwrap();
     let vault = dir.path().join("short-flags-vault");
     fs::create_dir_all(&vault).unwrap();
 
     // 1. `cnx init -p <dir>`
-    let init_out = Command::new(cnx_bin())
+    let init_out = env
+        .cmd()
         .current_dir(dir.path())
-        .env("XDG_CONFIG_HOME", xdg_dir.path())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
-        .env_remove("CNX_VAULT")
         .arg("init")
         .arg("-p")
         .arg(&vault)
@@ -1083,8 +1051,8 @@ fn cli_unified_short_option_aliases_work_across_subcommands() {
     assert_eq!(init_out.status.code(), Some(0));
 
     // 2. Create category note using `-N` and `-D`
-    let cat_create = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
+    let cat_create = env
+        .cmd()
         .arg("--vault")
         .arg(&vault)
         .args([
@@ -1100,8 +1068,8 @@ fn cli_unified_short_option_aliases_work_across_subcommands() {
     assert_eq!(cat_create.status.code(), Some(0));
 
     // 3. Create concept note using `-p`, `-A`, `-D`, `-C` and verify frontmatter
-    let note_create = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
+    let note_create = env
+        .cmd()
         .arg("--vault")
         .arg(&vault)
         .args([
@@ -1127,8 +1095,8 @@ fn cli_unified_short_option_aliases_work_across_subcommands() {
     assert_eq!(created_json["data"]["rel_path"], "notes/ShortAlias.md");
 
     // 4. `cnx read -p`, `cnx file -p`, `cnx get -p`
-    let read_out = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
+    let read_out = env
+        .cmd()
         .arg("--vault")
         .arg(&vault)
         .args(["read", "-p", "notes/ShortAlias.md"])
@@ -1142,8 +1110,8 @@ fn cli_unified_short_option_aliases_work_across_subcommands() {
     assert!(read_text.contains(r#"- "[[Systems]]""#));
     assert!(read_text.contains("---\nMentions Systems inline.\n"));
 
-    let file_out = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
+    let file_out = env
+        .cmd()
         .arg("--vault")
         .arg(&vault)
         .args(["file", "-p", "notes/ShortAlias.md", "--json"])
@@ -1153,8 +1121,8 @@ fn cli_unified_short_option_aliases_work_across_subcommands() {
     let file_json: serde_json::Value = serde_json::from_slice(&file_out.stdout).unwrap();
     assert_eq!(file_json["data"]["path"], "notes/ShortAlias.md");
 
-    let get_out = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
+    let get_out = env
+        .cmd()
         .arg("--vault")
         .arg(&vault)
         .args(["get", "-p", "notes/ShortAlias.md", "--json"])
@@ -1165,8 +1133,8 @@ fn cli_unified_short_option_aliases_work_across_subcommands() {
     assert_eq!(get_json["data"]["card"]["id"], "notes/ShortAlias.md");
 
     // 5. `cnx search -p <dir> -C <cat>`
-    let search_out = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
+    let search_out = env
+        .cmd()
         .arg("--vault")
         .arg(&vault)
         .args(["search", "-p", "notes", "-C", "Systems", "SA", "--json"])
@@ -1179,8 +1147,8 @@ fn cli_unified_short_option_aliases_work_across_subcommands() {
     assert_eq!(hits[0]["id"], "notes/ShortAlias.md");
 
     // 6. `cnx links -p`, `cnx backlinks -p`, `cnx link -p`
-    let links_out = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
+    let links_out = env
+        .cmd()
         .arg("--vault")
         .arg(&vault)
         .args(["links", "-p", "notes/ShortAlias.md", "--json"])
@@ -1188,8 +1156,8 @@ fn cli_unified_short_option_aliases_work_across_subcommands() {
         .unwrap();
     assert_eq!(links_out.status.code(), Some(0));
 
-    let backlinks_out = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
+    let backlinks_out = env
+        .cmd()
         .arg("--vault")
         .arg(&vault)
         .args(["backlinks", "-p", "Systems.md", "counts"])
@@ -1198,8 +1166,8 @@ fn cli_unified_short_option_aliases_work_across_subcommands() {
     assert_eq!(backlinks_out.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&backlinks_out.stdout).contains("notes/ShortAlias.md\t1"));
 
-    let link_preview = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
+    let link_preview = env
+        .cmd()
         .arg("--vault")
         .arg(&vault)
         .args(["link", "-p", "notes/ShortAlias.md", "--json"])
@@ -1208,8 +1176,8 @@ fn cli_unified_short_option_aliases_work_across_subcommands() {
     assert_eq!(link_preview.status.code(), Some(0));
 
     // 7. `cnx append -p`, `cnx cap -p`, `cnx open -p --dry-run-uri`
-    let append_out = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
+    let append_out = env
+        .cmd()
         .arg("--vault")
         .arg(&vault)
         .args([
@@ -1223,8 +1191,8 @@ fn cli_unified_short_option_aliases_work_across_subcommands() {
         .unwrap();
     assert_eq!(append_out.status.code(), Some(0));
 
-    let cap_out = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
+    let cap_out = env
+        .cmd()
         .arg("--vault")
         .arg(&vault)
         .args([
@@ -1242,8 +1210,8 @@ fn cli_unified_short_option_aliases_work_across_subcommands() {
         "Captured via -p\n"
     );
 
-    let open_out = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
+    let open_out = env
+        .cmd()
         .env("CNX_OBSIDIAN_BIN", dir.path().join("missing-obsidian.com"))
         .arg("--vault")
         .arg(&vault)
@@ -1263,20 +1231,17 @@ fn cli_unified_short_option_aliases_work_across_subcommands() {
 
 #[test]
 fn cli_review_hardening_bare_word_safety_json_envelopes_ansi_sanitization_and_stale_active() {
+    let env = TestEnv::new();
     let dir = TempDir::new().unwrap();
-    let cache_dir = TempDir::new().unwrap();
-    let cfg_dir = TempDir::new().unwrap();
     let vault = dir.path().join("safe-vault");
     fs::create_dir_all(&vault).unwrap();
 
     // 1. `cnx init force` / `cnx init active` must treat bare words as target directory paths,
     //    NOT coerce them into `--force` / `--active` flags on the current directory.
     for sub in ["force", "active"] {
-        let out = Command::new(cnx_bin())
+        let out = env
+            .cmd()
             .current_dir(&vault)
-            .env("CNX_CACHE_DIR", cache_dir.path())
-            .env("XDG_CONFIG_HOME", cfg_dir.path())
-            .env("CNX_OBSIDIAN_CONFIG", "")
             .args(["init", sub])
             .output()
             .unwrap();
@@ -1295,26 +1260,32 @@ fn cli_review_hardening_bare_word_safety_json_envelopes_ansi_sanitization_and_st
         fs::remove_dir_all(vault.join(sub)).unwrap();
     }
     assert!(
-        !cfg_dir.path().join("cnx/state.toml").exists(),
+        !env.xdg_state.join("cognexus/state.toml").exists(),
         "`cnx init active` must not write global active vault state"
+    );
+    assert!(
+        !env.xdg_config.join("cognexus/state.toml").exists(),
+        "state.toml must never be written into XDG_CONFIG_HOME"
     );
 
     // Properly initialize vault
-    let init_ok = Command::new(cnx_bin())
+    let init_ok = env
+        .cmd()
         .current_dir(&vault)
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("XDG_CONFIG_HOME", cfg_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
         .args(["init", "--active"])
         .output()
         .unwrap();
     assert_eq!(init_ok.status.code(), Some(0));
+    assert!(
+        env.xdg_state.join("cognexus/state.toml").is_file(),
+        "`cnx init --active` must persist active vault under $XDG_STATE_HOME/cognexus/state.toml"
+    );
+    assert!(!env.xdg_config.join("cognexus/state.toml").exists());
 
     // 2. `cnx append file=Note inline` treats `inline` as literal content, not `--inline` flag.
     fs::write(vault.join("Note.md"), "Line 1\n").unwrap();
-    let app_out = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let app_out = env
+        .cmd()
         .arg("--vault")
         .arg(&vault)
         .args(["append", "file=Note", "inline"])
@@ -1327,9 +1298,8 @@ fn cli_review_hardening_bare_word_safety_json_envelopes_ansi_sanitization_and_st
     );
 
     // 3. `cnx vault info=bogus --json` returns structured JSON error (ok: false).
-    let bogus_info = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let bogus_info = env
+        .cmd()
         .arg("--vault")
         .arg(&vault)
         .args(["vault", "info=bogus", "--json"])
@@ -1345,9 +1315,8 @@ fn cli_review_hardening_bare_word_safety_json_envelopes_ansi_sanitization_and_st
         "---\ndescription: \"Danger \\u001b[31mRED\\u001b[0m text\"\n---\nLinks [[MissingOne]].\n",
     )
     .unwrap();
-    let unr_out = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let unr_out = env
+        .cmd()
         .arg("--vault")
         .arg(&vault)
         .args(["unresolved", "--sync", "--json"])
@@ -1358,9 +1327,8 @@ fn cli_review_hardening_bare_word_safety_json_envelopes_ansi_sanitization_and_st
     assert_eq!(unr_json["data"]["total_distinct"], 1);
     assert_eq!(unr_json["data"]["items"][0]["target"], "MissingOne");
 
-    let human_get = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let human_get = env
+        .cmd()
         .arg("--vault")
         .arg(&vault)
         .args(["get", "Escapes"])
@@ -1376,13 +1344,7 @@ fn cli_review_hardening_bare_word_safety_json_envelopes_ansi_sanitization_and_st
 
     // 5. Deleting active vault directory lets `cnx active` report missing gracefully instead of erroring.
     fs::remove_dir_all(&vault).unwrap();
-    let stale_active = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("XDG_CONFIG_HOME", cfg_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
-        .args(["active", "--json"])
-        .output()
-        .unwrap();
+    let stale_active = env.cmd().args(["active", "--json"]).output().unwrap();
     assert_eq!(stale_active.status.code(), Some(0));
     let stale_json: serde_json::Value = serde_json::from_slice(&stale_active.stdout).unwrap();
     assert!(stale_json["data"]["active_vault"].is_null());
@@ -1395,8 +1357,8 @@ fn cli_review_hardening_bare_word_safety_json_envelopes_ansi_sanitization_and_st
 
 #[test]
 fn no_sync_flag_refuses_cold_initialization_and_config_reports_winning_manifest() {
+    let env = TestEnv::new();
     let tmp = TempDir::new().unwrap();
-    let cache_dir = TempDir::new().unwrap();
     let vault = tmp.path().join("cold-vault");
     fs::create_dir_all(&vault).unwrap();
     fs::write(
@@ -1407,9 +1369,8 @@ fn no_sync_flag_refuses_cold_initialization_and_config_reports_winning_manifest(
     fs::write(vault.join("Concept.md"), "Cold note body.\n").unwrap();
 
     // 1. `cnx config --json` reports `.cnx.toml` as the winning `manifest_path`.
-    let cfg_out = Command::new(cnx_bin())
-        .env("CNX_CACHE_DIR", cache_dir.path())
-        .env("CNX_OBSIDIAN_CONFIG", "")
+    let cfg_out = env
+        .cmd()
         .arg("--vault")
         .arg(&vault)
         .args(["config", "--json"])
@@ -1419,7 +1380,7 @@ fn no_sync_flag_refuses_cold_initialization_and_config_reports_winning_manifest(
     let cfg_json: serde_json::Value = serde_json::from_slice(&cfg_out.stdout).unwrap();
     assert_eq!(cfg_json["data"]["manifest_path"], ".cnx.toml");
     let vault_id = cfg_json["data"]["vault_id"].as_str().unwrap();
-    let sqlite_path = cache_dir.path().join(vault_id).join("index.sqlite3");
+    let sqlite_path = env.cache_dir.join(vault_id).join("index.sqlite3");
     assert!(!sqlite_path.exists());
 
     // 2. `cnx search --no-sync` and `cnx doctor --no-sync` on an unindexed vault fail immediately
@@ -1428,9 +1389,8 @@ fn no_sync_flag_refuses_cold_initialization_and_config_reports_winning_manifest(
         &["search", "Cold", "--no-sync", "--json"][..],
         &["doctor", "--no-sync", "--json"][..],
     ] {
-        let out = Command::new(cnx_bin())
-            .env("CNX_CACHE_DIR", cache_dir.path())
-            .env("CNX_OBSIDIAN_CONFIG", "")
+        let out = env
+            .cmd()
             .arg("--vault")
             .arg(&vault)
             .args(args)
@@ -1445,4 +1405,119 @@ fn no_sync_flag_refuses_cold_initialization_and_config_reports_winning_manifest(
             "--no-sync must not create SQLite DB on cold vault"
         );
     }
+}
+
+#[test]
+fn cli_xdg_resolution_rejects_relative_overrides_and_fails_closed_without_home() {
+    let env = TestEnv::new();
+    let tmp = TempDir::new().unwrap();
+    let vault = tmp.path().join("xdg-vault");
+    let isolated_tmp = tmp.path().join("sys-tmp");
+    fs::create_dir_all(&vault).unwrap();
+    fs::create_dir_all(&isolated_tmp).unwrap();
+    fs::write(vault.join("Term.md"), "XDG compliance note.\n").unwrap();
+
+    // Helper testing native XDG resolution without `CNX_CACHE_DIR` short-circuiting `XDG_CACHE_HOME`.
+    let xdg_cmd = || {
+        let mut cmd = env.cmd();
+        cmd.env_remove("CNX_CACHE_DIR");
+        cmd
+    };
+
+    // 1. Absolute `XDG_STATE_HOME` and `XDG_CACHE_HOME` resolve to `<base>/cognexus/...`.
+    let init_out = xdg_cmd()
+        .current_dir(&vault)
+        .args(["init", "--active", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(init_out.status.code(), Some(0));
+    let init_json: serde_json::Value = serde_json::from_slice(&init_out.stdout).unwrap();
+    let vault_id = init_json["data"]["vault_id"].as_str().unwrap();
+    assert!(env.xdg_state.join("cognexus/state.toml").is_file());
+    assert!(
+        env.xdg_cache
+            .join("cognexus")
+            .join(vault_id)
+            .join("index.sqlite3")
+            .is_file()
+    );
+    assert!(!env.xdg_config.join("cognexus/state.toml").exists());
+
+    // 2. Relative `XDG_*` values are ignored per XDG v0.8, falling back to `<home>/.local/state/cognexus`
+    //    and `<home>/.cache/cognexus`, while a relative `CNX_CACHE_DIR` fails closed with `invalid_cache_dir`.
+    let rel_xdg = |cwd: &Path| {
+        let mut cmd = xdg_cmd();
+        cmd.current_dir(cwd)
+            .env("XDG_CONFIG_HOME", "relative/cfg")
+            .env("XDG_STATE_HOME", "relative/state")
+            .env("XDG_CACHE_HOME", "relative/cache");
+        cmd
+    };
+
+    let rel_active = rel_xdg(tmp.path())
+        .arg("active")
+        .arg(&vault)
+        .output()
+        .unwrap();
+    assert_eq!(rel_active.status.code(), Some(0));
+    assert!(env.home.join(".local/state/cognexus/state.toml").is_file());
+
+    let cfg_out = rel_xdg(tmp.path())
+        .args(["config", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(cfg_out.status.code(), Some(0));
+    let cfg_json: serde_json::Value = serde_json::from_slice(&cfg_out.stdout).unwrap();
+    let expected_home_cache = cnx_core::path_bridge::display_clean_path(
+        &env.home.join(".cache").join("cognexus").join(vault_id),
+    );
+    assert_eq!(cfg_json["data"]["cache_dir"], expected_home_cache);
+
+    let bad_cache_dir = env
+        .cmd()
+        .env("CNX_CACHE_DIR", "relative/cache")
+        .arg("--vault")
+        .arg(&vault)
+        .args(["config", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(bad_cache_dir.status.code(), Some(1));
+    let bad_cache_json: serde_json::Value = serde_json::from_slice(&bad_cache_dir.stdout).unwrap();
+    assert_eq!(bad_cache_json["error_code"], "invalid_cache_dir");
+
+    // 3. When `HOME`, `USERPROFILE`, `XDG_*`, and `CNX_CACHE_DIR` are all absent, commands fail closed
+    //    with `home_dir_unavailable` and never touch `$TMPDIR` / `%TEMP%`.
+    for args in [
+        vec![
+            "active".to_string(),
+            vault.to_string_lossy().into_owned(),
+            "--json".to_string(),
+        ],
+        vec![
+            "--vault".to_string(),
+            vault.to_string_lossy().into_owned(),
+            "sync".to_string(),
+            "--json".to_string(),
+        ],
+    ] {
+        let out = env
+            .cmd()
+            .current_dir(tmp.path())
+            .env("TMPDIR", &isolated_tmp)
+            .env("TEMP", &isolated_tmp)
+            .env("TMP", &isolated_tmp)
+            .env_remove("HOME")
+            .env_remove("USERPROFILE")
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("XDG_CACHE_HOME")
+            .env_remove("CNX_CACHE_DIR")
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "args={args:?}");
+        let err_json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(err_json["error_code"], "home_dir_unavailable");
+    }
+    assert_eq!(fs::read_dir(&isolated_tmp).unwrap().count(), 0);
 }

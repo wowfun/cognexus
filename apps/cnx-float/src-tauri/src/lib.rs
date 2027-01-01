@@ -899,7 +899,7 @@ struct FloatStateInner {
     inner: Mutex<FloatPersistedConfig>,
     config_writer: Mutex<()>,
     cached_profile: Mutex<Option<CachedProfileEntry>>,
-    config_file: PathBuf,
+    config_file: Option<PathBuf>,
     tray_active: AtomicBool,
     global_shortcut_active: AtomicBool,
 }
@@ -909,7 +909,10 @@ pub struct FloatState(Arc<FloatStateInner>);
 
 impl FloatState {
     fn load() -> Self {
-        Self::load_from_path(global_config_dir().join("float.json"))
+        match global_config_dir() {
+            Some(dir) => Self::load_from_path(dir.join("float.json")),
+            None => Self::from_parts(FloatPersistedConfig::default(), None),
+        }
     }
 
     fn load_from_path(config_file: PathBuf) -> Self {
@@ -939,6 +942,10 @@ impl FloatState {
             },
             Err(_) => FloatPersistedConfig::default(),
         };
+        Self::from_parts(persisted, Some(config_file))
+    }
+
+    fn from_parts(persisted: FloatPersistedConfig, config_file: Option<PathBuf>) -> Self {
         Self(Arc::new(FloatStateInner {
             inner: Mutex::new(persisted),
             config_writer: Mutex::new(()),
@@ -988,7 +995,7 @@ impl FloatState {
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        let state_sig = read_file_sig(&global_state_path());
+        let state_sig = global_state_path().as_deref().and_then(read_file_sig);
         {
             let guard = self
                 .0
@@ -1083,11 +1090,16 @@ impl FloatState {
     }
 
     fn persist(&self, cfg: &FloatPersistedConfig) -> Result<(), IpcError> {
+        let Some(ref config_file) = self.0.config_file else {
+            return Err(IpcError::from(ProfileError::HomeDirUnavailable {
+                purpose: "XDG config directory",
+            }));
+        };
         let bytes = serde_json::to_vec_pretty(cfg)
             .map_err(|e| IpcError::new("config_serialize_error", e.to_string()))?;
         let seq = CONFIG_PERSIST_SEQ.fetch_add(1, Ordering::Relaxed);
         let tx_id = format!("{}-{:x}-{seq:x}", now_epoch_ms(), std::process::id());
-        atomic_write_bytes(&self.0.config_file, &tx_id, &bytes).map_err(IpcError::from)
+        atomic_write_bytes(config_file, &tx_id, &bytes).map_err(IpcError::from)
     }
 }
 
@@ -2538,5 +2550,16 @@ mod tests {
         let sig_b = read_file_sig(&manifest_path).unwrap();
         assert_eq!(sig_a.len, sig_b.len);
         assert_ne!(sig_a, sig_b);
+    }
+
+    #[test]
+    fn float_state_without_config_dir_loads_defaults_and_fails_closed_on_persist() {
+        let state = FloatState::from_parts(FloatPersistedConfig::default(), None);
+        assert!(state.snapshot_config().pinned);
+        let err = state
+            .update_config(|cfg| cfg.pinned = false, |_, _| Ok(()))
+            .unwrap_err();
+        assert_eq!(err.code, "home_dir_unavailable");
+        assert!(state.snapshot_config().pinned);
     }
 }

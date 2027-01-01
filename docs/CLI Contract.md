@@ -20,7 +20,8 @@ For commands functionally equivalent to official Obsidian CLI, `cnx` generalizes
 Environment variables:
 - `CNX_VAULT`: Override vault root (path or Obsidian vault name) when `--vault` is omitted.
 - `CNX_OBSIDIAN_CONFIG`: Override path to Obsidian's `obsidian.json` vault registry (set empty `""` to disable Obsidian registry discovery).
-- `CNX_CACHE_DIR`: Override base directory for per-vault SQLite WAL caches.
+- `CNX_CACHE_DIR`: Override base directory for per-vault SQLite WAL caches (`<CNX_CACHE_DIR>/<vault_id>/`, taking precedence over `XDG_CACHE_HOME`; non-empty values must be absolute paths or fail with `invalid_cache_dir`).
+- `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`: Standard XDG Base Directory v0.8 roots across all platforms using subdirectory `cognexus` (`float.json` under `XDG_CONFIG_HOME/cognexus`, `state.toml` under `XDG_STATE_HOME/cognexus`, and `<vault_id>/` caches under `XDG_CACHE_HOME/cognexus`). Empty or relative `XDG_*` values are ignored in favor of `<home>/.config/cognexus`, `<home>/.local/state/cognexus`, and `<home>/.cache/cognexus` (`%USERPROFILE%\.config\cognexus`, `%USERPROFILE%\.local\state\cognexus`, and `%USERPROFILE%\.cache\cognexus` on Windows), where `<home>` resolves from the first absolute path in `HOME` then `USERPROFILE` on Unix (`USERPROFILE` then `HOME` on Windows), failing closed with `home_dir_unavailable` if neither an absolute override nor `<home>` is available.
 - `CNX_OBSIDIAN_BIN`: Override path to the desktop `Obsidian.com` / `obsidian` CLI executable.
 - `CNX_CLI_PATH`: Override path to `cnx.exe` used by the Windows PowerToys Command Palette extension (`cnx-cmdpal`).
 

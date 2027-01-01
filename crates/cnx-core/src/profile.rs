@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use yaml_rust2::YamlLoader;
 
 pub const SUPPORTED_MANIFEST_SCHEMA_VERSION: u32 = 1;
+const XDG_APP_DIR_NAME: &str = "cognexus";
 pub const VAULT_CONFIG_REL_PATH: &str = ".agents/config/cognexus/config.toml";
 pub const ROOT_MANIFEST_REL_PATH: &str = ".cnx.toml";
 pub const MANIFEST_REL_PATHS: [&str; 2] = [VAULT_CONFIG_REL_PATH, ROOT_MANIFEST_REL_PATH];
@@ -32,6 +33,12 @@ pub enum ProfileError {
         name: String,
         candidates: Vec<String>,
     },
+    #[error(
+        "cannot resolve {purpose}: set HOME (or USERPROFILE on Windows) or the corresponding XDG_*_HOME override to an absolute path"
+    )]
+    HomeDirUnavailable { purpose: &'static str },
+    #[error("CNX_CACHE_DIR must be an absolute path, got '{path}'")]
+    InvalidCacheDir { path: PathBuf },
     #[error("I/O error at {path}: {source}")]
     Io {
         path: PathBuf,
@@ -58,6 +65,8 @@ impl ProfileError {
             Self::VaultAlreadyInitialized { .. } => "vault_already_initialized",
             Self::InvalidInitTarget { .. } => "invalid_init_target",
             Self::AmbiguousVaultName { .. } => "ambiguous_vault_name",
+            Self::HomeDirUnavailable { .. } => "home_dir_unavailable",
+            Self::InvalidCacheDir { .. } => "invalid_cache_dir",
             Self::Io { .. } => "io_error",
             Self::InvalidManifestFile { .. } => "invalid_manifest_file",
             Self::InvalidToml { .. } => "invalid_manifest_toml",
@@ -246,7 +255,7 @@ impl ResolvedVaultProfile {
             explicit_vault,
             env_vault.as_deref(),
             cwd,
-            Some(&state_path),
+            state_path.as_deref(),
             list_obsidian_vaults,
             false,
         )
@@ -279,7 +288,7 @@ impl ResolvedVaultProfile {
             explicit_vault,
             env_vault.as_deref(),
             cwd,
-            Some(&state_path),
+            state_path.as_deref(),
             list_obsidian_vaults,
             true,
         )
@@ -437,7 +446,7 @@ impl ResolvedVaultProfile {
 
         let base_cache = match cache_base_override {
             Some(p) => p.to_path_buf(),
-            None => default_cache_base_dir(),
+            None => default_cache_base_dir()?,
         };
         let cache_dir = base_cache.join(&vault_id);
 
@@ -887,55 +896,92 @@ pub(crate) fn is_within_roots(vault_rel_path: &str, roots: &[String]) -> bool {
     false
 }
 
-pub fn user_home_dir() -> PathBuf {
-    let primary = if cfg!(target_os = "windows") {
-        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+fn parse_absolute_env_dir(raw: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let val = raw.filter(|v| !v.is_empty())?;
+    let path = PathBuf::from(val);
+    path.is_absolute().then_some(path)
+}
+
+fn resolve_home_dir(
+    primary: Option<&std::ffi::OsStr>,
+    secondary: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
+    parse_absolute_env_dir(primary).or_else(|| parse_absolute_env_dir(secondary))
+}
+
+fn resolve_xdg_app_dir(
+    xdg_env: Option<&std::ffi::OsStr>,
+    home_dir: Option<&Path>,
+    default_rel_segments: &[&str],
+) -> Option<PathBuf> {
+    if let Some(base) = parse_absolute_env_dir(xdg_env) {
+        return Some(base.join(XDG_APP_DIR_NAME));
+    }
+    let mut fallback = home_dir?.to_path_buf();
+    for seg in default_rel_segments {
+        fallback.push(seg);
+    }
+    fallback.push(XDG_APP_DIR_NAME);
+    Some(fallback)
+}
+
+fn resolve_cache_base_dir(
+    cnx_cache_override: Option<&std::ffi::OsStr>,
+    xdg_cache_env: Option<&std::ffi::OsStr>,
+    home_dir: Option<&Path>,
+) -> Result<PathBuf, ProfileError> {
+    if let Some(raw) = cnx_cache_override.filter(|v| !v.is_empty()) {
+        let path = PathBuf::from(raw);
+        if !path.is_absolute() {
+            return Err(ProfileError::InvalidCacheDir { path });
+        }
+        return Ok(path);
+    }
+    resolve_xdg_app_dir(xdg_cache_env, home_dir, &[".cache"]).ok_or(
+        ProfileError::HomeDirUnavailable {
+            purpose: "XDG cache directory",
+        },
+    )
+}
+
+pub fn user_home_dir() -> Option<PathBuf> {
+    let (primary, secondary) = if cfg!(target_os = "windows") {
+        (std::env::var_os("USERPROFILE"), std::env::var_os("HOME"))
     } else {
-        std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+        (std::env::var_os("HOME"), std::env::var_os("USERPROFILE"))
     };
-    primary
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("cnx-user-fallback"))
+    resolve_home_dir(primary.as_deref(), secondary.as_deref())
 }
 
-pub fn default_cache_base_dir() -> PathBuf {
-    if let Some(override_dir) = std::env::var_os("CNX_CACHE_DIR")
-        && !override_dir.is_empty()
-    {
-        return PathBuf::from(override_dir);
-    }
-    if let Some(xdg_cache) = std::env::var_os("XDG_CACHE_HOME")
-        && !xdg_cache.is_empty()
-    {
-        return PathBuf::from(xdg_cache).join("cnx");
-    }
-    if cfg!(target_os = "windows")
-        && let Some(local_appdata) = std::env::var_os("LOCALAPPDATA")
-        && !local_appdata.is_empty()
-    {
-        return PathBuf::from(local_appdata).join("cnx").join("cache");
-    }
-    user_home_dir().join(".cache").join("cnx")
+pub fn default_cache_base_dir() -> Result<PathBuf, ProfileError> {
+    let home = user_home_dir();
+    resolve_cache_base_dir(
+        std::env::var_os("CNX_CACHE_DIR").as_deref(),
+        std::env::var_os("XDG_CACHE_HOME").as_deref(),
+        home.as_deref(),
+    )
 }
 
-pub fn global_config_dir() -> PathBuf {
-    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
-        && !xdg.is_empty()
-    {
-        return PathBuf::from(xdg).join("cnx");
-    }
-    if cfg!(target_os = "windows")
-        && let Some(appdata) = std::env::var_os("APPDATA")
-        && !appdata.is_empty()
-    {
-        return PathBuf::from(appdata).join("cnx");
-    }
-    user_home_dir().join(".config").join("cnx")
+pub fn global_config_dir() -> Option<PathBuf> {
+    let home = user_home_dir();
+    resolve_xdg_app_dir(
+        std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+        home.as_deref(),
+        &[".config"],
+    )
 }
 
-pub fn global_state_path() -> PathBuf {
-    global_config_dir().join("state.toml")
+pub fn global_state_dir() -> Option<PathBuf> {
+    let home = user_home_dir();
+    resolve_xdg_app_dir(
+        std::env::var_os("XDG_STATE_HOME").as_deref(),
+        home.as_deref(),
+        &[".local", "state"],
+    )
+}
+
+pub fn global_state_path() -> Option<PathBuf> {
+    global_state_dir().map(|dir| dir.join("state.toml"))
 }
 
 /// Returns candidate paths to Obsidian's `obsidian.json` vault registry on the current OS
@@ -951,9 +997,7 @@ pub fn obsidian_config_candidates() -> Vec<PathBuf> {
 
     let mut out = Vec::new();
     if cfg!(target_os = "windows") {
-        if let Some(appdata) = std::env::var_os("APPDATA")
-            && !appdata.is_empty()
-        {
+        if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
             out.push(
                 PathBuf::from(appdata)
                     .join("obsidian")
@@ -961,25 +1005,19 @@ pub fn obsidian_config_candidates() -> Vec<PathBuf> {
             );
         }
     } else if cfg!(target_os = "macos") {
-        out.push(
-            user_home_dir()
-                .join("Library")
-                .join("Application Support")
-                .join("obsidian")
-                .join("obsidian.json"),
-        );
-    } else {
-        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
-            && !xdg.is_empty()
-        {
-            out.push(PathBuf::from(xdg).join("obsidian").join("obsidian.json"));
-        } else {
+        if let Some(home) = user_home_dir() {
             out.push(
-                user_home_dir()
-                    .join(".config")
+                home.join("Library")
+                    .join("Application Support")
                     .join("obsidian")
                     .join("obsidian.json"),
             );
+        }
+    } else {
+        if let Some(xdg) = parse_absolute_env_dir(std::env::var_os("XDG_CONFIG_HOME").as_deref()) {
+            out.push(xdg.join("obsidian").join("obsidian.json"));
+        } else if let Some(home) = user_home_dir() {
+            out.push(home.join(".config").join("obsidian").join("obsidian.json"));
         }
 
         let is_wsl = std::env::var_os("WSL_DISTRO_NAME").is_some()
@@ -1101,9 +1139,12 @@ pub struct VaultListItem {
 /// The CLI and Float each supply their own resolution of the default vault.
 pub fn list_available_vaults(active: Option<&ResolvedVaultProfile>) -> Vec<VaultListItem> {
     let registered = list_obsidian_vaults();
-    let saved = read_active_vault_from_file(Some(&global_state_path()))
-        .ok()
-        .flatten()
+    let saved = global_state_path()
+        .and_then(|state_path| {
+            read_active_vault_from_file(Some(&state_path))
+                .ok()
+                .flatten()
+        })
         .and_then(|raw| resolve_vault_spec_path(Path::new(&raw), || &registered).ok())
         .and_then(|path| ResolvedVaultProfile::from_vault_root(&path).ok());
     let mut seen = BTreeSet::new();
@@ -1140,7 +1181,9 @@ pub fn list_available_vaults(active: Option<&ResolvedVaultProfile>) -> Vec<Vault
 }
 
 pub fn read_active_vault() -> Result<Option<PathBuf>, ProfileError> {
-    let state_path = global_state_path();
+    let Some(state_path) = global_state_path() else {
+        return Ok(None);
+    };
     let Some(raw) = read_active_vault_from_file(Some(&state_path))? else {
         return Ok(None);
     };
@@ -1154,6 +1197,9 @@ pub fn set_active_vault(
     vault_spec: &str,
     cwd: &Path,
 ) -> Result<ResolvedVaultProfile, ProfileError> {
+    let state_path = global_state_path().ok_or(ProfileError::HomeDirUnavailable {
+        purpose: "XDG state directory",
+    })?;
     let trimmed = vault_spec.trim();
     let candidate = Path::new(trimmed);
     let resolved_path = if candidate.is_dir() {
@@ -1168,10 +1214,9 @@ pub fn set_active_vault(
         active_vault: Some(profile.display_vault_root()),
     };
     let serialized = toml::to_string_pretty(&state).map_err(|e| ProfileError::InvalidToml {
-        path: global_state_path(),
+        path: state_path.clone(),
         message: e.to_string(),
     })?;
-    let state_path = global_state_path();
     if let Some(parent) = state_path.parent() {
         fs::create_dir_all(parent).map_err(|source| ProfileError::Io {
             path: parent.to_path_buf(),
@@ -1192,7 +1237,9 @@ pub fn set_active_vault(
 
 /// Clears the persisted active default vault managed by `cnx active`.
 pub fn clear_active_vault() -> Result<bool, ProfileError> {
-    let state_path = global_state_path();
+    let state_path = global_state_path().ok_or(ProfileError::HomeDirUnavailable {
+        purpose: "XDG state directory",
+    })?;
     // The entire state is one optional selection. Unlink and set's atomic
     // replacement each publish it in a single operation, without a check/use gap.
     match fs::remove_file(&state_path) {
@@ -1488,4 +1535,115 @@ fn resolve_vault_spec_path<R: AsRef<[ObsidianVaultEntry]>>(
         }
     }
     Ok(spec.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[cfg(windows)]
+    fn sample_abs_paths() -> (&'static str, &'static str, &'static str) {
+        (r"C:\Users\alice", r"D:\xdg-root", r"E:\cnx-cache")
+    }
+
+    #[cfg(not(windows))]
+    fn sample_abs_paths() -> (&'static str, &'static str, &'static str) {
+        ("/home/alice", "/srv/xdg-root", "/var/cache/cnx-override")
+    }
+
+    #[test]
+    fn xdg_and_home_resolution_rejects_relative_paths_and_fails_closed_without_tmp_fallback() {
+        let (home_raw, xdg_raw, _) = sample_abs_paths();
+        let home = Path::new(home_raw);
+        let custom_xdg = Path::new(xdg_raw);
+
+        assert_eq!(
+            resolve_home_dir(Some(OsStr::new(home_raw)), Some(OsStr::new(xdg_raw))),
+            Some(home.to_path_buf())
+        );
+        assert_eq!(
+            resolve_home_dir(Some(OsStr::new("relative/home")), Some(OsStr::new(xdg_raw))),
+            Some(custom_xdg.to_path_buf())
+        );
+        assert_eq!(
+            resolve_home_dir(Some(OsStr::new("")), Some(OsStr::new("."))),
+            None
+        );
+        assert_eq!(resolve_home_dir(None, None), None);
+
+        for invalid in [
+            None,
+            Some(OsStr::new("")),
+            Some(OsStr::new("relative/xdg")),
+            Some(OsStr::new("./local")),
+        ] {
+            assert_eq!(
+                resolve_xdg_app_dir(invalid, Some(home), &[".local", "state"]),
+                Some(home.join(".local").join("state").join("cognexus"))
+            );
+            assert_eq!(resolve_xdg_app_dir(invalid, None, &[".config"]), None);
+        }
+
+        #[cfg(windows)]
+        for win_rel in [OsStr::new("C:state"), OsStr::new(r"\state")] {
+            assert_eq!(parse_absolute_env_dir(Some(win_rel)), None);
+            assert_eq!(
+                resolve_xdg_app_dir(Some(win_rel), Some(home), &[".local", "state"]),
+                Some(home.join(".local").join("state").join("cognexus"))
+            );
+        }
+
+        // An explicit absolute XDG_*_HOME works even when HOME / USERPROFILE is unavailable.
+        assert_eq!(
+            resolve_xdg_app_dir(Some(OsStr::new(xdg_raw)), None, &[".local", "state"]),
+            Some(custom_xdg.join("cognexus"))
+        );
+    }
+
+    #[test]
+    fn cache_base_dir_prioritizes_cnx_cache_dir_then_xdg_cache_home_then_home_cache() {
+        let (home_raw, xdg_raw, explicit_raw) = sample_abs_paths();
+        let home = Path::new(home_raw);
+        let xdg_cache = Path::new(xdg_raw);
+        let explicit_cache = Path::new(explicit_raw);
+
+        assert_eq!(
+            resolve_cache_base_dir(
+                Some(OsStr::new(explicit_raw)),
+                Some(OsStr::new(xdg_raw)),
+                Some(home),
+            )
+            .unwrap(),
+            explicit_cache
+        );
+        assert_eq!(
+            resolve_cache_base_dir(
+                Some(OsStr::new("relative/cache")),
+                Some(OsStr::new(xdg_raw)),
+                Some(home),
+            )
+            .unwrap_err()
+            .error_code(),
+            "invalid_cache_dir"
+        );
+        assert_eq!(
+            resolve_cache_base_dir(Some(OsStr::new("")), Some(OsStr::new(xdg_raw)), None).unwrap(),
+            xdg_cache.join("cognexus")
+        );
+        assert_eq!(
+            resolve_cache_base_dir(None, None, Some(home)).unwrap(),
+            home.join(".cache").join("cognexus")
+        );
+        assert_eq!(
+            resolve_cache_base_dir(None, Some(OsStr::new("relative-cache")), Some(home)).unwrap(),
+            home.join(".cache").join("cognexus")
+        );
+        assert_eq!(
+            resolve_cache_base_dir(None, None, None)
+                .unwrap_err()
+                .error_code(),
+            "home_dir_unavailable"
+        );
+    }
 }

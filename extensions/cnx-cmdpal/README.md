@@ -4,7 +4,7 @@ Out-of-process WinRT/COM Command Palette (`Microsoft.CommandPalette.Extensions`)
 
 ## Architecture
 
-- **Shared Native Windows Index & Locks**: Invokes native Windows `cnx.exe --json` (`CNX_CLI_PATH`, `%LOCALAPPDATA%\Programs\cnx\cnx.exe`, `PATH`, or `%USERPROFILE%\.cargo\bin\cnx.exe`), sharing `%LOCALAPPDATA%\cnx\cache\<vault_id>\` SQLite WAL caches, file locks, and atomic sibling `.tmp` writes with `cnx.exe` and `cnx-float.exe`.
+- **Shared Native Windows Index & Locks**: Invokes native Windows `cnx.exe --json` (`CNX_CLI_PATH`, `PATH`, or `%USERPROFILE%\.cargo\bin\cnx.exe`), sharing the local XDG SQLite WAL cache (`%USERPROFILE%\.cache\cognexus\<vault_id>\` by default; see [`docs/CLI Contract.md`](../../docs/CLI%20Contract.md)), file locks, and atomic sibling `.tmp` writes with `cnx.exe` and `cnx-float.exe`.
 - **Vault Configuration**: Set `CNX_VAULT` in your Windows user environment, run `cnx active <vault>`, or open a vault in Obsidian.
 - **Trim-Safe JSON Serialization**: Uses `CnxJsonContext` (`System.Text.Json` source generator) so `PublishTrimmed=true` MSIX builds compile with zero reflection serialization warnings.
 - **Responsive Async Lookup & Double-Submit Protection**:
