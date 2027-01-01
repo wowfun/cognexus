@@ -1,4 +1,4 @@
-import { isComposingKeyEvent } from "./vendor/pretty-aui/core/dom.js";
+import { isComposingKeyEvent } from "@pretty-aui/core/dom";
 import { createIcon } from "./ui/icons.js";
 import type { VaultSummary } from "./types.js";
 

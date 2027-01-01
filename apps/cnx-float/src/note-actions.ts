@@ -1,5 +1,5 @@
-import { isComposingKeyEvent } from "./vendor/pretty-aui/core/dom.js";
-import { createFocusTrap, type FocusController } from "./vendor/pretty-aui/core/focus.js";
+import { isComposingKeyEvent } from "@pretty-aui/core/dom";
+import { createFocusTrap, type FocusController } from "@pretty-aui/core/focus";
 import { createIcon } from "./ui/icons.js";
 import type { NoteChange, SwitcherNoteItem, VaultSummary } from "./types.js";
 

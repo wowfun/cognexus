@@ -1,11 +1,11 @@
-import type { SearchPanelItem } from "./vendor/pretty-aui/core/search-panel.js";
+import type { SearchPanelItem } from "@pretty-aui/core/search-panel";
 import {
   detectShortcutPlatform,
   formatShortcutHint,
   matchesShortcutEvent,
   type ShortcutCommandSpec,
   type ShortcutPlatform,
-} from "./vendor/pretty-aui/core/shortcuts.js";
+} from "@pretty-aui/core/shortcuts";
 import {
   mountSearchPanel,
   type MountedSearchPanel,

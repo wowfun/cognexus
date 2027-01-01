@@ -1,5 +1,5 @@
-import type { Destroyable } from "./vendor/pretty-aui/core/dom.js";
-import { bindFlowFocus } from "./vendor/pretty-aui/core/focus.js";
+import type { Destroyable } from "@pretty-aui/core/dom";
+import { bindFlowFocus } from "@pretty-aui/core/focus";
 import type { PreviewProperty, SwitcherNotePreview } from "./types.js";
 
 function propertyList(doc: Document, fields: readonly PreviewProperty[], open: (target: string) => void) {

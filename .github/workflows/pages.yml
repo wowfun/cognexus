@@ -1,8 +1,9 @@
 name: Build and deploy Pages
 
-# Held on manual dispatch until the target jekyll-obsidian-site Gem is
-# confirmed installable on public RubyGems and pinned below by 40-char commit SHA.
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:

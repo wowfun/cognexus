@@ -8,7 +8,7 @@ import {
   trackInputModality,
   type Destroyable,
   type DisposeBag,
-} from "../vendor/pretty-aui/core/dom.js";
+} from "@pretty-aui/core/dom";
 import {
   captureShortcutFromKeyboardEvent,
   countModifiedShortcuts,
@@ -19,7 +19,7 @@ import {
   normalizeShortcutBinding,
   type ShortcutCommandSpec,
   type ShortcutPlatform,
-} from "../vendor/pretty-aui/core/shortcuts.js";
+} from "@pretty-aui/core/shortcuts";
 import { createIcon } from "./icons.js";
 
 export interface ShortcutSettingsLabels {
@@ -512,8 +512,9 @@ export function mountShortcutSettings(
       }
       editingId = null;
       editorInvalid = false;
+      const successMessage = result ? result.message : undefined;
       const successText =
-        result?.message ??
+        successMessage ??
         (change.type === "reset-all"
           ? (labels.resetSaved ?? "Shortcuts reset to defaults.")
           : (labels.saved ?? "Shortcut updated."));

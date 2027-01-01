@@ -6,14 +6,14 @@ import {
   trackInputModality,
   type Destroyable,
   type DisposeBag,
-} from "../vendor/pretty-aui/core/dom.js";
+} from "@pretty-aui/core/dom";
 import {
   filterSearchPanelItems,
   stepSearchPanelIndex,
   type SearchPanelHighlightRange,
   type SearchPanelItem,
   type SearchPanelMatch,
-} from "../vendor/pretty-aui/core/search-panel.js";
+} from "@pretty-aui/core/search-panel";
 import { createIcon, type IconName } from "./icons.js";
 
 export interface SearchPanelHeaderAction {

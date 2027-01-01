@@ -1,9 +1,20 @@
 {
   "schemaVersion": 1,
+  "version": "0.0.1-rc.1",
   "target": "web-dom",
   "lang": "ts",
-  "importMode": "vendor",
-  "vendorDir": "src/vendor/pretty-aui",
+  "importMode": "package",
   "uiDir": "src/ui",
-  "cssDir": "src/styles/aui"
+  "cssDir": "src/styles/aui",
+  "hostScanDirs": [
+    "src"
+  ],
+  "components": [
+    "icons",
+    "search-panel",
+    "shortcut-settings"
+  ],
+  "extraStyles": [
+    "controls.css"
+  ]
 }

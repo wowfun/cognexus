@@ -7,10 +7,16 @@
   "description": "CogNexus Tauri v2 floating quick switcher, fuzzy note lookup, daily quick capture, and shortcut settings UI.",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "ui:check": "pretty-aui check",
+    "ui:sync": "pretty-aui sync --overwrite",
     "typecheck": "tsc --noEmit",
-    "test": "pnpm run typecheck && vitest run"
+    "test": "pnpm run ui:check && pnpm run typecheck && vitest run"
+  },
+  "dependencies": {
+    "@pretty-aui/core": "0.0.1-rc.1"
   },
   "devDependencies": {
+    "@pretty-aui/cli": "0.0.1-rc.1",
     "@types/node": "^26.3.0",
     "esbuild": "0.28.2",
     "happy-dom": "21.0.4",
