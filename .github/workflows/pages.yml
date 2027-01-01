@@ -30,7 +30,7 @@ jobs:
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d
       - name: Build the site
         id: build
-        uses: wowfun/jekyll-obsidian@6582f954f9ffe26e64c2542f5dbd2683750f4a2c # v0.4.0.rc1
+        uses: wowfun/jekyll-obsidian@5701d3b165326e7b8e54fa16ccfdf2c1432e56ac # v0.4.0.rc2
         with:
           url: ${{ steps.pages.outputs.origin || 'https://example.invalid' }}
           baseurl: ${{ github.event_name == 'pull_request' && '/preview' || steps.pages.outputs.base_path }}
